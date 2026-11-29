@@ -171,6 +171,34 @@ fn the_relay_process_says_how_many_tf2_clients_it_has() {
     assert_eq!(clients(&socket).unwrap(), json!({ "clients": 0 }));
 }
 
+/// A relay process started beside one that serves the socket waits for it to go (a deploy
+/// starts the next first); alone, it serves at once.
+#[test]
+fn a_relay_process_stands_by_only_while_another_serves_the_socket() {
+    let dir = TempDir::new("stvtf-relay-standby");
+    assert!(stand_by(&dir.join("none.sock")).unwrap().1.is_empty(), "nobody there");
+    let (socket, _) = serving(&dir, LEASE);
+    assert_eq!(playing(&socket).unwrap(), Vec::<PathBuf>::new(), "no TF2 clients in");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(stand_by(&socket).is_ok()));
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "it waits for the one serving");
+}
+
+/// One that accepts and says nothing (busy, or from before the question) still serves: the next
+/// waits until it is gone.
+#[test]
+fn a_relay_process_stands_by_behind_one_that_does_not_answer() {
+    let dir = TempDir::new("stvtf-relay-silent");
+    let socket = dir.join("relay.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let s = socket.clone();
+    std::thread::spawn(move || tx.send(stand_by(&s).is_ok()));
+    assert!(rx.recv_timeout(ANSWER * 3).is_err(), "no answer is no sign that it is gone");
+    drop(listener);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(true), "gone: it serves");
+}
+
 /// What a process told to stop left: a room's relay comes back on its port and password,
 /// showing what it showed. Too long ago, or not readable, it is left.
 #[test]

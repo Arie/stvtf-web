@@ -25,10 +25,12 @@
 //!   [`stvtf::relay::Light`]; null puts it out.
 //! - `{"op": "stop", "room"}`: the room ended.
 //! - `{"op": "clients"}`: TF2 clients in, over all rooms.
+//! - `{"op": "playing"}`: the demos played to TF2 clients.
 //!
 //! Told to stop (SIGTERM), it hands its TF2 clients to the process after it, in a file beside
 //! the socket ([`handed_at`]): that one takes them in on the same ports and they play on, with
-//! a pause of some seconds and no reconnect.
+//! a short pause and no reconnect. A relay process started while another serves the socket
+//! stands by until that one is gone (see [`stand_by`]).
 //!
 //! A `want` is a [`stvtf::relay::Want`] with `age_ms` (how long ago `tick` was wanted) for its
 //! instant. Its camera is `follow` (a player's user id) or `path` (the path's id, age and steps);
@@ -39,6 +41,7 @@
 //! alone for [`AWAY`].
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -49,7 +52,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use stvtf::relay::{Handover, Light, Names, Note, Want};
+use stvtf::relay::{Handover, Light, Names, Note, Want, Warm};
 
 use crate::matches::sessions::logged;
 use crate::relays::pool::{LocalRelay, Relays, Was};
@@ -78,6 +81,14 @@ const HAND_OVER: Duration = Duration::from_secs(3);
 const HANDED_FOR: Duration = Duration::from_secs(25);
 /// How often the relay process looks whether it is told to stop.
 const STOP_POLL: Duration = Duration::from_millis(50);
+/// How long a relay process standing by makes checkpoints before it says it is ready anyway.
+const WARM_FOR: Duration = Duration::from_secs(120);
+/// How often it looks whether the process before is gone.
+const GONE_POLL: Duration = Duration::from_millis(10);
+/// How many times it asks the process before what it plays.
+const PLAYING_TRIES: u32 = 5;
+/// What it logs once it can take over: bin/relay-swap waits for this.
+pub(crate) const READY: &str = "relays ready to take over";
 
 struct Leased {
     relay: LocalRelay,
@@ -217,13 +228,61 @@ pub(crate) fn clients(socket: &Path) -> Result<Value> {
     Ok(serde_json::from_str(&line)?)
 }
 
+/// The demos the relay process on `socket` plays to TF2 clients; none from one that does not know
+/// the question. Errors when none answers in time.
+fn playing(socket: &Path) -> Result<Vec<PathBuf>> {
+    let mut conn = UnixStream::connect(socket)?;
+    conn.set_read_timeout(Some(ANSWER))?;
+    writeln!(conn, "{}", json!({ "op": "playing" }))?;
+    let mut line = String::new();
+    BufReader::new(conn).read_line(&mut line)?;
+    let answer: Value = serde_json::from_str(&line)?;
+    Ok(serde_json::from_value(answer["demos"].clone()).unwrap_or_default())
+}
+
+/// Waits while another relay process holds `socket`'s lock or accepts on it (one from before the
+/// lock), making the checkpoints of the demos it plays; says when they are made ([`READY`]).
+/// Returns the lock, to hold while serving, and the checkpoints.
+fn stand_by(socket: &Path) -> Result<(File, Vec<Warm>)> {
+    let path = socket.with_extension("lock");
+    let lock = File::options().create(true).append(true).open(&path).with_context(|| format!("cannot open {}", path.display()))?;
+    let (mut locked, mut asked, mut warm, mut ready) = (false, 0, None::<Vec<Warm>>, false);
+    let began = Instant::now();
+    loop {
+        locked = locked || lock.try_lock().is_ok();
+        if locked && UnixStream::connect(socket).is_err() {
+            return Ok((lock, warm.unwrap_or_default()));
+        }
+        if warm.is_none() && asked < PLAYING_TRIES {
+            asked += 1;
+            // No answer in time is no sign that it is gone: it may be busy.
+            if let Ok(demos) = playing(socket) {
+                tracing::info!("relays standing by: the process before plays {} demos to TF2 clients", demos.len());
+                warm = Some(demos.iter().map(|d| Warm::of(d)).collect());
+            }
+        }
+        let made = warm.as_ref().is_some_and(|w| w.iter().all(Warm::ready));
+        if !ready && (made || asked == PLAYING_TRIES && warm.is_none() || began.elapsed() > WARM_FOR) {
+            ready = true;
+            tracing::info!("{READY}, after {} ms", began.elapsed().as_millis());
+        }
+        std::thread::sleep(GONE_POLL);
+    }
+}
+
 /// Serves relays on `socket` until told to `stop`: then its TF2 clients are handed over (see
 /// [`handed_at`]) and the process ends.
 pub(crate) fn serve(socket: &Path, relays: &Arc<Relays>, lease: Duration, stop: &'static AtomicBool) -> Result<()> {
+    let (_serving, warm) = stand_by(socket)?;
     // A socket file left by a process before would be in the way.
     let _ = std::fs::remove_file(socket);
     let rooms: Rooms = Arc::default();
     take_over(&rooms, relays, &handed_at(socket));
+    // The relays taken over hold their checkpoints once they play.
+    std::thread::spawn(move || {
+        std::thread::sleep(lease);
+        drop(warm);
+    });
     let listener = UnixListener::bind(socket).with_context(|| format!("cannot listen on {}", socket.display()))?;
     tracing::info!("relays at {}", socket.display());
     let (leaving, file) = (rooms.clone(), handed_at(socket));
@@ -369,6 +428,11 @@ fn handle(r: Request, rooms: &Rooms, relays: &Arc<Relays>) -> Value {
             json!({})
         }
         Request::Clients {} => json!({ "clients": lock(rooms).values().map(|l| l.relay.clients()).sum::<usize>() }),
+        Request::Playing {} => {
+            let all = lock(rooms);
+            let with_clients = all.values().filter(|l| l.relay.clients() > 0 && !l.relay.stopped());
+            json!({ "demos": with_clients.map(|l| l.shows.want.demo.clone()).collect::<Vec<_>>() })
+        }
     }
 }
 

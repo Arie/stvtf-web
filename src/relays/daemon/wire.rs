@@ -162,6 +162,7 @@ pub(super) enum Request {
         room: String,
     },
     Clients {},
+    Playing {},
 }
 
 /// A [`VoiceIn`] on the wire: its frames in base64.
