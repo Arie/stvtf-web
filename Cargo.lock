@@ -2584,6 +2584,7 @@ dependencies = [
  "crc32fast",
  "ctrlc",
  "md5",
+ "rustix",
  "serde",
  "serde_json",
  "snap",
