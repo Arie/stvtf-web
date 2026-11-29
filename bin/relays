@@ -2,8 +2,9 @@
 # Restarts the rooms' SourceTV relays (the `relay` accessory) at the version bin/build pushed, in
 # the given region(s), or all four. The relays hand their TF2 clients to the new process: they
 # play on after a pause of some seconds. Deploys of stv.tf itself (bin/deploy) leave the relays
-# be. The first time on a host, it boots them. A change to the relay's settings in config/ needs
-# `kamal accessory reboot relay -d REGION` once: a restart here copies the running container's.
+# be. The first time on a host, it boots them. After a change to their settings in config/ it
+# restarts them the Kamal way, which takes some seconds longer (a changed secret it cannot see:
+# `kamal accessory reboot relay -d REGION` then).
 #
 # A region is left alone when its relays run this code already, or when they are of a version
 # that cannot hand clients over (its TF2 clients would drop, and need `retry`): --now restarts
@@ -40,11 +41,26 @@ changed() {
     ! git -C ../stvtf diff --quiet "${BASH_REMATCH[2]}" HEAD -- src Cargo.toml Cargo.lock 2>/dev/null
 }
 
+# A mark of the relay's settings in config/ for region $1, whatever the version.
+settings() {
+  VERSION=x kamal config -d "$1" | ruby -ryaml -rjson -rdigest -e \
+    'puts Digest::SHA256.hexdigest(YAML.load(STDIN.read, aliases: true, permitted_classes: [Symbol])[:accessories]["relay"].to_json)'
+}
+# The mark of the settings region $1's relay container was made with ($2 given: sets it).
+made_with() {
+  if [[ -n ${2:-} ]]; then
+    kamal server exec -d "$1" -q "echo $2 > .kamal/stvtf-relay.settings" >/dev/null
+  else
+    kamal server exec -d "$1" -q 'cat .kamal/stvtf-relay.settings 2>/dev/null || true' 2>/dev/null | grep -o '[0-9a-f]\{64\}' | tail -1 || true
+  fi
+}
+
 status=0
 for d in "${regions[@]}"; do
+  want=$(settings "$d")
   details=$(kamal accessory details relay -d "$d" 2>/dev/null || true)
   if ! grep -q "Up " <<<"$details"; then
-    kamal accessory boot relay -d "$d" || status=1
+    kamal accessory boot relay -d "$d" && made_with "$d" "$want" || status=1
     continue
   fi
   tag=$(grep -o 'stvtf:[A-Za-z0-9_]*' <<<"$details" | head -1 | cut -d: -f2)
@@ -61,12 +77,19 @@ for d in "${regions[@]}"; do
   echo "$d: restarting relays ($tag), ${clients:-an unknown number of} TF2 clients in"
   # Pull the image before the relays stop, so the pause is only the restart.
   kamal server exec -d "$d" -q "docker pull -q ghcr.io/arie/stvtf:$version" >/dev/null || true
-  # Down only between a stop and a start on the host (bin/relay-swap); the Kamal way, some
-  # seconds longer, if that will not do.
+  # bin/relay-swap on the host copies the running container; Kamal's reboot if its settings
+  # changed, or if that fails.
+  have=$(made_with "$d")
   swap="echo $(base64 -w0 bin/relay-swap) | base64 -d | bash -s -- stvtf-relay ghcr.io/arie/stvtf:$version"
-  if ! kamal server exec -d "$d" -q "$swap"; then
+  if [[ -n $have && $have != "$want" ]]; then
+    echo "$d: the relay's settings in config/ changed: restarting the Kamal way"
+    kamal accessory reboot relay -d "$d" && made_with "$d" "$want" || status=1
+  elif kamal server exec -d "$d" -q "$swap"; then
+    # No mark yet: the container was made by Kamal with these settings.
+    [[ -n $have ]] || made_with "$d" "$want"
+  else
     echo "$d: restarting the Kamal way" >&2
-    kamal accessory reboot relay -d "$d" || status=1
+    kamal accessory reboot relay -d "$d" && made_with "$d" "$want" || status=1
   fi
 done
 exit $status
