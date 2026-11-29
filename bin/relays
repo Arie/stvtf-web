@@ -2,7 +2,8 @@
 # Restarts the rooms' SourceTV relays (the `relay` accessory) at the version bin/build pushed, in
 # the given region(s), or all four. The relays hand their TF2 clients to the new process: they
 # play on after a pause of some seconds. Deploys of stv.tf itself (bin/deploy) leave the relays
-# be. The first time on a host, it boots them.
+# be. The first time on a host, it boots them. A change to the relay's settings in config/ needs
+# `kamal accessory reboot relay -d REGION` once: a restart here copies the running container's.
 #
 # A region is left alone when its relays run this code already, or when they are of a version
 # that cannot hand clients over (its TF2 clients would drop, and need `retry`): --now restarts
@@ -60,6 +61,12 @@ for d in "${regions[@]}"; do
   echo "$d: restarting relays ($tag), ${clients:-an unknown number of} TF2 clients in"
   # Pull the image before the relays stop, so the pause is only the restart.
   kamal server exec -d "$d" -q "docker pull -q ghcr.io/arie/stvtf:$version" >/dev/null || true
-  kamal accessory reboot relay -d "$d" || status=1
+  # Down only between a stop and a start on the host (bin/relay-swap); the Kamal way, some
+  # seconds longer, if that will not do.
+  swap="echo $(base64 -w0 bin/relay-swap) | base64 -d | bash -s -- stvtf-relay ghcr.io/arie/stvtf:$version"
+  if ! kamal server exec -d "$d" -q "$swap"; then
+    echo "$d: restarting the Kamal way" >&2
+    kamal accessory reboot relay -d "$d" || status=1
+  fi
 done
 exit $status
