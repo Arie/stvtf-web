@@ -1,32 +1,61 @@
 #!/usr/bin/env bash
-# Runs on a region's host (bin/relays sends it): restarts the relay container at IMAGE with the
-# running one's settings, down only between `docker stop` and `docker start`. The new container is
-# made first and compared with the old; if they differ nothing is stopped and this fails, and
-# bin/relays restarts the Kamal way.
+# Restarts container NAME at IMAGE with its settings, on the host it runs on (bin/relays sends
+# it). With host networking and an image whose relays stand by, the new one starts first.
+# Fails with NAME still running when it cannot copy it.
 #
 # Usage: relay-swap NAME IMAGE [--check]    (--check: only make the new one and compare)
 set -euo pipefail
+# An SSH session that drops must not stop it half-way.
+trap '' HUP PIPE
 old=$1 image=$2 new=$1-next
+# Seconds the new relays get to say they are ready.
+ready_within=150
 
 field() { docker inspect -f "$1" "${2:-$old}"; }
-# What a container was made with, besides its image and what names the image: a difference here
-# is a setting the copy below missed.
+lines() { docker inspect -f "{{range $1}}{{println .}}{{end}}" "${2:-$old}" | grep -v '^$' || true; }
+labels() { docker inspect -f '{{range $k, $v := .Config.Labels}}{{$k}}={{$v}}{{println}}{{end}}' "$1" | grep -v '^$' || true; }
+environment() { lines .Config.Env "$1"; }
+# A container's labels or environment without its image's own.
+own() { "$1" "$2" | grep -vxFf <("$1" "$(field '{{.Config.Image}}' "$2")") || true; }
+# What a container was made with, besides its image, what comes from the image, and its
+# environment (compared apart): a difference is a setting the copy below missed.
 settings() {
   # Docker says null for a limit never set on a container it ran, false on one only created.
-  docker inspect -f '{{json .HostConfig}} {{json .Config.Cmd}} {{json .Config.Entrypoint}} {{json .Config.User}} {{json .Config.WorkingDir}} {{json .Config.Labels}}' "$1" |
+  docker inspect -f '{{json .HostConfig}} {{json .Config.Cmd}} {{json .Config.Entrypoint}} {{json .Config.User}} {{json .Config.WorkingDir}}' "$1" |
     sed 's/"OomKillDisable":null/"OomKillDisable":false/'
+  own labels "$1"
+}
+# A message; the session it goes to may be gone.
+say() { echo "relay-swap: $1" || true; }
+running() { [[ $(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null) == true ]]; }
+refuse() {
+  echo "relay-swap: $1: nothing stopped" >&2
+  exit 1
 }
 
-was=$(field '{{.Config.Image}}')
-docker rm -f "$new" >/dev/null 2>&1 || true
+# What a run that did not finish left: a new one that took over, or one still standing by.
+if docker inspect "$new" >/dev/null 2>&1; then
+  if running "$new" && ! running "$old"; then
+    docker rm -f "$old" >/dev/null 2>&1 || true
+    docker rename "$new" "$old"
+  else
+    docker rm -f "$new" >/dev/null
+  fi
+fi
 
-# Its environment without the image's own, naming the new version where it named the old. In a
-# file, as Kamal passes it: it holds secrets.
+was=$(field '{{.Config.Image}}')
+# An environment file holds one value a line.
+[[ $(environment "$old" | wc -l) == "$(field '{{len .Config.Env}}')" ]] || refuse "a value in $old's environment spans lines"
+environment "$old" | grep -v '=' >/dev/null && refuse "$old's environment has a name without a value"
+
+# Its environment, naming the new version where it named the old. In a file, as Kamal passes it:
+# it holds secrets.
 env=$(mktemp)
-trap 'rm -f "$env" "$env.image"' EXIT
-docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$was" >"$env.image"
-field '{{range .Config.Env}}{{println .}}{{end}}' | grep -v '^$' | grep -vxFf "$env.image" |
-  sed "s|${was##*:}|${image##*:}|g" >"$env" || true
+took_over=false
+trap 'code=$?; rm -f "$env"; $took_over || [[ $code == 0 ]] || docker rm -f "$new" >/dev/null 2>&1; exit $code' EXIT
+while IFS= read -r line; do
+  echo "${line//"${was##*:}"/"${image##*:}"}"
+done < <(own environment "$old") >"$env"
 
 args=(--name "$new" --env-file "$env")
 args+=(--restart "$(field '{{.HostConfig.RestartPolicy.Name}}')")
@@ -37,47 +66,69 @@ while IFS= read -r line; do
 done < <(field '{{range $k, $v := .HostConfig.LogConfig.Config}}{{$k}}={{$v}}{{println}}{{end}}')
 while IFS= read -r line; do
   [[ -n $line ]] && args+=(--volume "$line")
-done < <(field '{{range .HostConfig.Binds}}{{println .}}{{end}}')
+done < <(lines .HostConfig.Binds)
 while IFS='|' read -r ip port inside; do
   [[ -n $inside ]] && args+=(--publish "${ip:+$ip:}$port:$inside")
 done < <(field '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{.HostIp}}|{{.HostPort}}|{{$p}}{{println}}{{end}}{{end}}')
+user=$(field '{{.Config.User}}')
+[[ $user != "$(docker image inspect -f '{{.Config.User}}' "$was")" ]] && args+=(--user "$user")
 memory=$(field '{{.HostConfig.Memory}}')
 [[ $memory != 0 ]] && args+=(--memory "$memory")
-# Its labels without the image's own.
-docker image inspect -f '{{range $k, $v := .Config.Labels}}{{$k}}={{$v}}{{println}}{{end}}' "$was" >"$env.image"
 while IFS= read -r line; do
   [[ -n $line ]] && args+=(--label "$line")
-done < <(field '{{range $k, $v := .Config.Labels}}{{$k}}={{$v}}{{println}}{{end}}' | grep -vxFf "$env.image" || true)
+done < <(own labels "$old")
 cmd=()
 while IFS= read -r line; do
   [[ -n $line ]] && cmd+=("$line")
-done < <(field '{{range .Config.Cmd}}{{println .}}{{end}}')
+done < <(lines .Config.Cmd)
 
 docker create "${args[@]}" "$image" "${cmd[@]}" >/dev/null
 if [[ $(settings "$old") != "$(settings "$new")" ]]; then
   diff <(settings "$old" | tr ',' '\n') <(settings "$new" | tr ',' '\n') >&2 || true
-  docker rm -f "$new" >/dev/null
-  echo "relay-swap: the new container's settings differ from $old's: nothing stopped" >&2
-  exit 1
+  refuse "the new container's settings differ from $old's"
 fi
-
+# Names only: the values are secrets.
+if [[ $(sort "$env") != "$(own environment "$new" | sort)" ]]; then
+  diff <(sort "$env" | cut -d= -f1) <(own environment "$new" | sort | cut -d= -f1) >&2 || true
+  refuse "the new container's environment differs from $old's"
+fi
 if [[ ${3:-} == --check ]]; then
   docker rm -f "$new" >/dev/null
   echo "relay-swap: a copy of $old at $image has its settings: nothing stopped"
   exit 0
 fi
 
-began=$(date +%s%N)
-docker stop "$old" >/dev/null
-stopped=$(date +%s%N)
-if ! docker start "$new" >/dev/null; then
-  # The old one takes its own clients in again.
-  docker start "$old" >/dev/null
-  docker rm -f "$new" >/dev/null
-  echo "relay-swap: $new did not start: $old runs again" >&2
-  exit 1
+stands_by=$(docker image inspect -f '{{index .Config.Labels "tf.stv.relays-stand-by"}}' "$image")
+if [[ $stands_by == 1 && $(field '{{.HostConfig.NetworkMode}}') == host ]]; then
+  docker start "$new" >/dev/null
+  ready=false
+  SECONDS=0
+  while ((SECONDS < ready_within)); do
+    # Not `grep -q`: it ends at the first match, which fails the pipe.
+    if docker logs "$new" 2>&1 | grep 'relays ready to take over' >/dev/null; then
+      ready=true
+      break
+    fi
+    running "$new" || refuse "$new stopped before it was ready"
+    sleep 0.1
+  done
+  if $ready; then
+    say "$new ready after $SECONDS s"
+  else
+    say "$new not ready after $SECONDS s: it takes over all the same" >&2
+  fi
+  docker stop "$old" >/dev/null
+else
+  began=$(date +%s%N)
+  docker stop "$old" >/dev/null
+  if ! docker start "$new" >/dev/null; then
+    # The old one takes its own clients in again.
+    docker start "$old" >/dev/null
+    say "$new did not start: $old runs again" >&2
+    exit 1
+  fi
+  say "$old down for $((($(date +%s%N) - began) / 1000000)) ms"
 fi
-ms() { echo $((($2 - $1) / 1000000)); }
-echo "relay-swap: $old down for $(ms "$began" "$(date +%s%N)") ms, $(ms "$began" "$stopped") of them stopping"
-docker rm "$old" >/dev/null
-docker rename "$new" "$old"
+# The new one serves: what is left undone here, the next run does.
+took_over=true
+docker rm "$old" >/dev/null && docker rename "$new" "$old" || say "$new serves, not renamed to $old yet" >&2
