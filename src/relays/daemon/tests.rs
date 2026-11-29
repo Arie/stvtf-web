@@ -216,7 +216,7 @@ fn a_relay_process_told_to_stop_leaves_nothing_of_rooms_without_tf2_clients() {
     let relay = relays.start(want(), None).unwrap().unwrap();
     lock(&rooms).insert("r".into(), Leased { relay, seen: Instant::now(), shows: Shows::of(want()) });
     let file = dir.join("relay.handover");
-    assert_eq!(hand_over(&rooms, &file).unwrap(), 0);
+    assert_eq!(hand_over(&mut lock(&rooms), &file).unwrap(), 0);
     let left: Handed = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert!(left.rooms.is_empty() && lock(&rooms).is_empty());
 }

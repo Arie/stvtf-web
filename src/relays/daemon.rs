@@ -143,8 +143,8 @@ fn now_ms() -> u64 {
 
 /// Stops every relay and writes those with TF2 clients in to `file`. The relays hand over at the
 /// same time.
-fn hand_over(rooms: &Rooms, file: &Path) -> Result<usize> {
-    let all = std::mem::take(&mut *lock(rooms));
+fn hand_over(rooms: &mut HashMap<String, Leased>, file: &Path) -> Result<usize> {
+    let all = std::mem::take(rooms);
     let handed: Vec<HandedRoom> = std::thread::scope(|s| {
         let asked: Vec<_> = all
             .iter()
@@ -231,7 +231,10 @@ pub(crate) fn serve(socket: &Path, relays: &Arc<Relays>, lease: Duration, stop: 
         while !stop.load(Ordering::Relaxed) {
             std::thread::sleep(STOP_POLL);
         }
-        match hand_over(&leaving, &file) {
+        // Held until the process ends: stv.tf gets no answer meanwhile, and waits. Told its room
+        // is gone, it would start another relay and stop the one handed over.
+        let mut held = lock(&leaving);
+        match hand_over(&mut held, &file) {
             Ok(clients) => tracing::info!("relays stopping: {clients} clients handed over"),
             Err(e) => fault!("relays stopping: clients not handed over: {e:#}"),
         }
