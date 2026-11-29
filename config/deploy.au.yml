@@ -27,8 +27,10 @@ accessories:
         - SENTRY_DSN
     volumes:
       - stvtf-cache:/data
+    # On the host's network: Docker takes seconds to unpublish and publish the ports at a
+    # restart, with the TF2 clients waiting.
+    network: host
     options:
-      publish: ["28100-28103:28100-28103/udp"]
       memory: 256m
 
 # stv.tf (Europe) keeps who is who in a team's voice channel, for every region: this region

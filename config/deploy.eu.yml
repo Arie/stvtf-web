@@ -41,6 +41,8 @@ accessories:
         - SENTRY_DSN
     volumes:
       - stvtf-cache:/data
+    # On the host's network: Docker takes seconds to unpublish and publish the ports at a
+    # restart, with the TF2 clients waiting.
+    network: host
     options:
-      publish: ["28100-28119:28100-28119/udp"]
       memory: 1g
