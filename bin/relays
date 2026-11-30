@@ -54,13 +54,16 @@ settings() {
   VERSION=x kamal config -d "$1" | ruby -ryaml -rjson -rdigest -e \
     'puts Digest::SHA256.hexdigest(YAML.load(STDIN.read, aliases: true, permitted_classes: [Symbol])[:accessories]["relay"].to_json)'
 }
-# The mark of the settings region $1's relay container was made with ($2 given: sets it). Set
-# only when Kamal has just made the container from config/: a copy keeps the settings it had.
+# The mark of the settings region $1's relay container was made with, or no-mark ($2 given: sets
+# it). Fails if the host cannot be asked. Set only when Kamal has just made the container from
+# config/: a copy keeps the settings it had.
 made_with() {
   if [[ -n ${2:-} ]]; then
     kamal server exec -d "$1" -q "echo $2 > .kamal/stvtf-relay.settings" >/dev/null
   else
-    kamal server exec -d "$1" -q 'cat .kamal/stvtf-relay.settings 2>/dev/null || true' 2>/dev/null | grep -o '[0-9a-f]\{64\}' | tail -1 || true
+    local said
+    said=$(kamal server exec -d "$1" -q 'cat .kamal/stvtf-relay.settings 2>/dev/null || echo no-mark' 2>/dev/null) || return 1
+    grep -o '[0-9a-f]\{64\}\|no-mark' <<<"$said" | tail -1 | grep .
   fi
 }
 
@@ -107,11 +110,15 @@ for d in "${regions[@]}"; do
   # bin/relay-swap on the host copies the running container; Kamal's reboot, which stops it
   # first, if its settings changed or relay-swap says it cannot copy it. After any other failure
   # the relays are left: a new one that does not start would not start for Kamal either.
-  have=$(made_with "$d")
+  if ! have=$(made_with "$d"); then
+    echo "$d: could not read the relay's settings mark, relays left" >&2
+    status=1
+    continue
+  fi
   swap="echo $(base64 -w0 bin/relay-swap) | base64 -d | bash -s -- stvtf-relay $image"
   if [[ $have != "$want" ]]; then
     # Without a mark nobody knows what the container was made with: a copy could keep old settings.
-    if [[ -n $have ]]; then why="changed"; else why="may not be the container's"; fi
+    if [[ $have != no-mark ]]; then why="changed"; else why="may not be the container's"; fi
     echo "$d: the relay's settings in config/ $why: restarting the Kamal way"
     kamal accessory reboot relay -d "$d" && made_with "$d" "$want" || status=1
   elif said=$(kamal server exec -d "$d" -q "$swap" 2>&1); then
