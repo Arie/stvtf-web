@@ -1,6 +1,7 @@
 //! Voice coming in, its invite, and who is who.
 
 use super::*;
+use crate::voice::Seen;
 
 fn post_voice(app: &TestApp, id: &str, key: Option<&str>, body: &str) -> String {
     post_voice_as_is(app, id, key, &invited(app, id, body))
@@ -68,9 +69,26 @@ fn a_post_sent_again_with_the_id_it_had_is_taken_once() {
     assert!(post(r#","id":"<script>""#).starts_with("HTTP/1.1 400"));
     // Only so many are remembered: the first is long ago by then.
     for n in 3..600 {
-        m.comms.posted.first(&format!("0123456789abcdef-{n}"));
+        m.comms.posted.see(&format!("0123456789abcdef-{n}"));
     }
-    assert!(!m.comms.posted.first("0123456789abcdef-599") && m.comms.posted.first("0123456789abcdef-1"));
+    assert_eq!((m.comms.posted.see("0123456789abcdef-599"), m.comms.posted.see("0123456789abcdef-1")), (Seen::InHand, Seen::First));
+}
+
+#[test]
+fn a_post_sent_again_while_the_first_is_taken_in_is_asked_for_later() {
+    let (app, id) = voice_app();
+    let Matches::Many(sessions) = &app.matches else { panic!() };
+    let m = sessions.get(&id).unwrap();
+    publish(&m.hub, &crate::matches::hub::tests::snapshot(1000, None, Vec::new()));
+    let post = || post_voice(&app, &id, Some("k"), r#"{"steamid":"[U:1:5]","frames":["aA=="],"id":"0123456789abcdef-1"}"#);
+    // The first post with this id is still being taken in.
+    assert_eq!(m.comms.posted.see("0123456789abcdef-1"), Seen::First);
+    let again = post();
+    assert!(again.starts_with("HTTP/1.1 409") && again.ends_with("in hand"), "{again}");
+    // It was not taken after all: sent once more, it is.
+    m.comms.posted.forget("0123456789abcdef-1");
+    assert!(post().contains("held until"));
+    assert!(post().ends_with("taken before"));
 }
 
 #[test]

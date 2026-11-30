@@ -9,4 +9,4 @@ pub(crate) mod who;
 
 mod setup;
 
-pub(crate) use self::setup::{ChannelState, DiscordGoing, MatchComms, VoiceSetup};
+pub(crate) use self::setup::{ChannelState, DiscordGoing, MatchComms, Seen, VoiceSetup};

@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 use crate::app::App;
 use crate::matches::sessions::Session;
+use crate::voice::Seen;
 use crate::voice::feed::{MAX_DELAY, Speaker};
 use crate::voice::hold::Took;
 use crate::voice::ids::is_voice_id;
@@ -91,9 +92,12 @@ pub(in crate::web) fn post_voice(app: &App, m: &Arc<Session>, bearer: Option<&st
     if !sound || !known || !numbered || said.delay.is_some_and(|d| !(0.0..=MAX_DELAY).contains(&d)) || said.late < 0.0 {
         return (StatusCode::BAD_REQUEST, "not voice").into_response();
     }
-    // Sent again (its answer was long in coming): taken once.
-    if said.id.as_ref().is_some_and(|id| !m.comms.posted.first(id)) {
-        return (StatusCode::OK, "taken before").into_response();
+    // Sent again (its answer was long in coming): taken once. While the first is still being
+    // taken in, the bot is told to send it again later.
+    match said.id.as_ref().map(|id| m.comms.posted.see(id)) {
+        Some(Seen::Taken) => return (StatusCode::OK, "taken before").into_response(),
+        Some(Seen::InHand) => return (StatusCode::CONFLICT, "in hand").into_response(),
+        Some(Seen::First) | None => {}
     }
     let who = Speaker {
         steamid: said.steamid,
@@ -102,8 +106,12 @@ pub(in crate::web) fn post_voice(app: &App, m: &Arc<Session>, bearer: Option<&st
         channel: said.channel.filter(|c| is_voice_id(c)),
     };
     let took = m.take_in_voice(&who, said.frames, said.delay, said.late);
-    if let Some(id) = said.id.filter(|_| !matches!(took, Some(Took::Held { .. } | Took::PauseTalk | Took::Live))) {
-        m.comms.posted.forget(&id);
+    if let Some(id) = said.id {
+        if matches!(took, Some(Took::Held { .. } | Took::PauseTalk | Took::Live)) {
+            m.comms.posted.taken(&id);
+        } else {
+            m.comms.posted.forget(&id);
+        }
     }
     match took {
         None => (StatusCode::NOT_FOUND, "not a live match").into_response(),

@@ -1,6 +1,6 @@
 //! How voice is set up for a match: its channels, the bot going to them, and its comms.
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
@@ -61,31 +61,48 @@ pub(crate) struct DiscordGoing {
 /// The most posts of voice remembered by their ids.
 const MAX_POSTED: usize = 512;
 
-/// The ids of the latest posts of voice taken: the bot sends one again, with the id it had, when
-/// its answer was long in coming.
+/// The ids of the latest posts of voice, and whether each was taken yet: the bot sends one again,
+/// with the id it had, when its answer was long in coming.
 #[derive(Default)]
-pub(crate) struct Posted(Mutex<(HashSet<String>, VecDeque<String>)>);
+pub(crate) struct Posted(Mutex<(HashMap<String, bool>, VecDeque<String>)>);
+
+/// What a post's id says of it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Seen {
+    First,
+    Taken,
+    /// The post that first had the id is still being taken in.
+    InHand,
+}
 
 impl Posted {
-    /// Whether post `id` comes for the first time; it is remembered from now on.
-    pub(crate) fn first(&self, id: &str) -> bool {
+    /// What post `id` is; it is remembered from now on.
+    pub(crate) fn see(&self, id: &str) -> Seen {
         let mut posted = crate::sync::lock(&self.0);
-        if !posted.0.insert(id.to_string()) {
-            return false;
+        if let Some(&taken) = posted.0.get(id) {
+            return if taken { Seen::Taken } else { Seen::InHand };
         }
+        posted.0.insert(id.to_string(), false);
         posted.1.push_back(id.to_string());
         if posted.1.len() > MAX_POSTED
             && let Some(oldest) = posted.1.pop_front()
         {
             posted.0.remove(&oldest);
         }
-        true
+        Seen::First
+    }
+
+    /// Post `id` was taken: sent again, it is not taken twice.
+    pub(crate) fn taken(&self, id: &str) {
+        if let Some(taken) = crate::sync::lock(&self.0).0.get_mut(id) {
+            *taken = true;
+        }
     }
 
     /// Post `id` was not taken after all: sent again, it is.
     pub(crate) fn forget(&self, id: &str) {
         let mut posted = crate::sync::lock(&self.0);
-        if posted.0.remove(id) {
+        if posted.0.remove(id).is_some() {
             posted.1.retain(|p| p != id);
         }
     }
