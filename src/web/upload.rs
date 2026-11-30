@@ -11,7 +11,8 @@
 //!   `/w/demo/<its id>/`, or a player's own at `/w/pov/<its id>/`.
 //!
 //! By whoever is signed in (where nobody signs in, anyone). Kept as a demos.tf demo is, and of
-//! one person only one: another takes its place.
+//! one person only one: another takes its place. A streamer, or a visitor on this machine, counts
+//! as nobody: all of theirs are kept.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};

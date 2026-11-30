@@ -69,7 +69,7 @@ pub enum Source {
 #[derive(Debug)]
 pub struct Start {
     pub source: Source,
-    /// Who asked for it, a Steam id, for the log.
+    /// Who asked for it, a Steam id: the first to open a match has a say in its voice.
     pub owner: Option<String>,
     pub reservation: Option<u64>,
 }

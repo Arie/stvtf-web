@@ -118,7 +118,8 @@ impl Changes {
 }
 
 /// A server's name or address, out on the internet: nothing of a link, a path or a port, and
-/// not this machine or a network of its own (the bot looks again at what a name leads to).
+/// not this machine or a network of its own. Only by how it is written: what a name leads to is
+/// for the voice bot to check before it connects (its `mumble/address.mjs`).
 /// `anywhere`, on that network too: for a stv.tf and its bot run at a LAN.
 pub(crate) fn is_host(host: &str, anywhere: bool) -> bool {
     if host.is_empty() || host.len() > 253 || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') {

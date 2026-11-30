@@ -85,8 +85,10 @@ fn of_room(router: Routes) -> Routes {
         .route("/r/{id}/admin", post(rooms::admin))
 }
 
-/// The app's routes, in two parts: the second holds the pages that act for the signed-in user,
-/// which the server does not let other sites frame.
+/// The app's routes, in two parts: the second holds the front page, its form and the pages about
+/// the bots, which the server lets no other site frame. The rest may be framed (a match or a
+/// room embeds): framed by another site a page gets no cookies (`SameSite=Lax`), so acts for
+/// nobody.
 pub(super) fn routes(app: &App) -> (Routes, Routes) {
     // Backpack pictures are files on disk; other static files are embedded.
     let day = SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("max-age=86400"));

@@ -132,8 +132,9 @@ impl Sessions {
     }
 
     /// The session for a connect string, joining one already watching that server. `owner`, who
-    /// asked for it, is only logged: anyone may watch any number of matches. `reservation` links
-    /// the match to the site's reservation for the list of matches.
+    /// asked for it, limits nothing (anyone may watch any number of matches); of a new match they
+    /// have a say in its voice, joining one they are only logged. `reservation` links the match
+    /// to the site's reservation for the list of matches.
     pub fn open(&self, line: &str, owner: Option<&str>, reservation: Option<u64>) -> Result<Arc<Session>> {
         self.open_as(None, line, owner, reservation)
     }

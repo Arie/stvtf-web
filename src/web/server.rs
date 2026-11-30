@@ -123,7 +123,7 @@ async fn traced(req: axum::extract::Request, next: axum::middleware::Next) -> ax
 }
 
 /// The routes with their layers: `nosniff`, GET readable by any site (`<stv-map>` embeds),
-/// cross-site writes refused, signed-in pages not framed.
+/// cross-site writes refused, the front page not framed.
 pub(crate) fn router(app: Shared) -> Router {
     let (all, acting) = super::routes::routes(&app);
     let unframed = SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
