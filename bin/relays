@@ -6,14 +6,15 @@
 # restarts them the Kamal way, which takes some seconds longer (a changed secret it cannot see:
 # `kamal accessory reboot relay -d REGION` then).
 #
-# A region is left alone when its relays run this code already, or when they are of a version
-# that cannot hand clients over (its TF2 clients would drop, and need `retry`): --now restarts
-# those too.
+# A region is left alone when its relays run that version's code already, or when they are of a
+# version that cannot hand clients over (its TF2 clients would drop, and need `retry`): --now
+# restarts those too. VERSION names another version than the checked-out one, an older one too.
 #
 # Usage:
 #   bin/relays            # all four regions
 #   bin/relays eu na      # a subset
 #   bin/relays --now eu   # restart, whatever version runs there
+#   VERSION=TAG bin/relays   # at the image tagged TAG
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -35,12 +36,16 @@ export VERSION=$version
 # The paths in this repository that the relay process is built from. All of stvtf counts.
 relay_paths=(src/relays src/main.rs src/cli.rs src/log.rs src/report.rs src/matches/sessions/ids.rs Cargo.toml Cargo.lock Dockerfile)
 
-# Whether the relays' code changed since the image tagged $1. A tag that names no commits counts
-# as changed.
+# Whether the relays' code differs between the image tagged $1 and the one to run (an older one
+# too: a rollback). A tag that names no commits counts as changed, unless it is the same tag.
 changed() {
-  [[ $1 =~ ^([0-9a-f]{12})_stvtf_([0-9a-f]{12})$ ]] || return 0
-  ! git diff --quiet "${BASH_REMATCH[1]}" HEAD -- "${relay_paths[@]}" 2>/dev/null ||
-    ! git -C ../stvtf diff --quiet "${BASH_REMATCH[2]}" HEAD -- src Cargo.toml Cargo.lock 2>/dev/null
+  [[ $1 == "$version" ]] && return 1
+  local commits='^([0-9a-f]{12})_stvtf_([0-9a-f]{12})$'
+  [[ $1 =~ $commits ]] || return 0
+  local web=${BASH_REMATCH[1]} lib=${BASH_REMATCH[2]}
+  [[ $version =~ $commits ]] || return 0
+  ! git diff --quiet "$web" "${BASH_REMATCH[1]}" -- "${relay_paths[@]}" 2>/dev/null ||
+    ! git -C ../stvtf diff --quiet "$lib" "${BASH_REMATCH[2]}" -- src Cargo.toml Cargo.lock 2>/dev/null
 }
 
 # A mark of the relay's settings in config/ for region $1, whatever the version.
