@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
@@ -271,6 +271,13 @@ impl Shared {
         }
     }
 
+    /// Wakes the thread to send what `i` was given, in the trace of the request that gave it.
+    fn send(&self, mut i: MutexGuard<'_, Inner>) {
+        traced(&mut i);
+        drop(i);
+        self.wake.notify_all();
+    }
+
     pub(super) fn finish(&self, done: Done) {
         lock(&self.inner).done.get_or_insert(done);
         self.wake.notify_all();
@@ -286,18 +293,14 @@ impl RemoteRelay {
     pub(crate) fn follow(&self, want: &Want) {
         let mut i = lock(&self.0.inner);
         i.want = Some(want.clone());
-        traced(&mut i);
-        drop(i);
-        self.0.wake.notify_all();
+        self.0.send(i);
     }
 
     /// Beams the TF2 clients in keep seeing, in place of those before; only the latest is sent.
     pub(crate) fn keep(&self, beams: Vec<Beam>) {
         let mut i = lock(&self.0.inner);
         i.kept = Some(beams);
-        traced(&mut i);
-        drop(i);
-        self.0.wake.notify_all();
+        self.0.send(i);
     }
 
     /// The light the TF2 clients in keep seeing, in place of the one before; only the latest is
@@ -310,9 +313,7 @@ impl RemoteRelay {
         i.light = light;
         i.light_given = true;
         i.light_due = true;
-        traced(&mut i);
-        drop(i);
-        self.0.wake.notify_all();
+        self.0.send(i);
     }
 
     /// Notes the TF2 clients in keep seeing, in place of those before; only the latest is sent,
@@ -324,27 +325,21 @@ impl RemoteRelay {
         }
         i.notes_given.clone_from(&notes);
         i.notes = Some(notes);
-        traced(&mut i);
-        drop(i);
-        self.0.wake.notify_all();
+        self.0.send(i);
     }
 
     /// The names the TF2 clients in see for players and teams; only the latest is sent.
     pub(crate) fn keep_names(&self, names: Names) {
         let mut i = lock(&self.0.inner);
         i.names = Some(names);
-        traced(&mut i);
-        drop(i);
-        self.0.wake.notify_all();
+        self.0.send(i);
     }
 
     /// What the TF2 clients in see added to the teams' scores; only the latest is sent.
     pub(crate) fn keep_score(&self, add: [i64; 2]) {
         let mut i = lock(&self.0.inner);
         i.score = Some(add);
-        traced(&mut i);
-        drop(i);
-        self.0.wake.notify_all();
+        self.0.send(i);
     }
 
     /// Voice from outside the match for the TF2 clients in; all of it goes, in order.
@@ -354,9 +349,7 @@ impl RemoteRelay {
             i.voice.pop_front();
         }
         i.voice.push_back(VoiceLine::of(v));
-        traced(&mut i);
-        drop(i);
-        self.0.wake.notify_all();
+        self.0.send(i);
     }
 
     /// TF2 clients in, as of the last status asked.
