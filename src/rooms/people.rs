@@ -17,6 +17,8 @@ pub(crate) fn steam_key(id: &str) -> String {
 
 /// The longest name, in characters.
 const MAX_NAME: usize = 32;
+/// The most people remembered who are away and no admin: their number, name and pen colour.
+const MAX_AWAY: usize = 200;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct People {
@@ -64,12 +66,30 @@ impl People {
         people
     }
 
+    /// `guest`, new if not known: then the longest known of those away make room.
     fn person(&mut self, guest: &str) -> &mut Person {
+        if !self.by_guest.contains_key(guest) {
+            self.forget_away();
+        }
         let next = &mut self.next;
         self.by_guest.entry(guest.to_string()).or_insert_with(|| {
             *next += 1;
             Person { id: *next - 1, name: String::new(), ink: None, signed: false, pages: 0 }
         })
+    }
+
+    /// Forgets those away who are no admin, until one more is fewer than [`MAX_AWAY`]: anyone
+    /// asking makes a person, so they are not all kept.
+    fn forget_away(&mut self) {
+        let mut away: Vec<(u32, String)> =
+            self.by_guest.iter().filter(|(g, p)| p.pages == 0 && !self.admins.contains(*g)).map(|(g, p)| (p.id, g.clone())).collect();
+        if away.len() < MAX_AWAY {
+            return;
+        }
+        away.sort_unstable();
+        for (_, guest) in &away[..=away.len() - MAX_AWAY] {
+            self.by_guest.remove(guest);
+        }
     }
 
     /// The number pages know `guest` by.
@@ -100,8 +120,9 @@ impl People {
     }
 
     pub(crate) fn leave(&mut self, guest: &str) {
-        let p = self.person(guest);
-        p.pages = p.pages.saturating_sub(1);
+        if let Some(p) = self.by_guest.get_mut(guest) {
+            p.pages = p.pages.saturating_sub(1);
+        }
     }
 
     /// A new name, unless the site names them.
@@ -208,6 +229,23 @@ mod tests {
         assert_eq!(p.shown(), []);
         p.join("viewer", None, None);
         assert_eq!(p.shown()[0].id, 2, "the owner is 1");
+    }
+
+    #[test]
+    fn only_so_many_who_are_away_are_remembered() {
+        let mut p = People::new("owner");
+        p.join("here", Some("viewer"), None);
+        let admin = p.id("admin");
+        p.set_admin("owner", admin, true).unwrap();
+        for n in 0..10_000 {
+            p.id(&format!("guest {n}"));
+        }
+        p.leave("never here");
+        assert_eq!(p.by_guest.len(), 3 + MAX_AWAY, "the owner, who is here, the admin, and the last to come");
+        assert_eq!(p.listed(), 1);
+        assert_eq!((p.id("owner"), p.id("here"), p.id("admin")), (1, 2, admin));
+        assert_eq!(p.shown()[0].name, "viewer");
+        assert!(p.by_guest.contains_key("guest 9999") && !p.by_guest.contains_key("guest 0"));
     }
 
     #[test]
