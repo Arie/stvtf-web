@@ -62,6 +62,9 @@ pub struct Sessions {
     /// Keep `.dem` files in the store for rooms' relays (`--relay-ports`): live matches recorded,
     /// demos.tf demos kept.
     pub demos: bool,
+    /// How long a saved match no process had is still picked up at start: [`SAVED_KEPT`], or
+    /// `--linger` if longer.
+    pub saved_kept: Duration,
     /// This process's mark in the store, once it took the folder over.
     pub(super) claim: String,
     /// Held while a saved match is picked up, so that it is picked up once: its recording is
@@ -71,7 +74,17 @@ pub struct Sessions {
 
 impl Sessions {
     pub fn new(public: bool, max: usize, hz: f32) -> Self {
-        Sessions { map: Mutex::default(), public, max, hz, store: None, demos: false, claim: random_id(), picking: Mutex::default() }
+        Sessions {
+            map: Mutex::default(),
+            public,
+            max,
+            hz,
+            store: None,
+            demos: false,
+            saved_kept: SAVED_KEPT,
+            claim: random_id(),
+            picking: Mutex::default(),
+        }
     }
 
     pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Session>>> {
@@ -328,7 +341,7 @@ impl Sessions {
 
     /// Takes the folder over and picks up the matches a previous process saved (the one a deploy
     /// replaces), each under its old link and with its feed so far. Returns how many. Those no
-    /// process had for [`SAVED_KEPT`] (left by one that crashed long ago) are forgotten instead.
+    /// process had for [`Sessions::saved_kept`] (left by one that crashed long ago) are forgotten instead.
     pub fn restore(&self) -> usize {
         let Some(store) = &self.store else { return 0 };
         if let Err(e) = store.claim(&self.claim) {
@@ -343,7 +356,7 @@ impl Sessions {
                 continue;
             }
             let live = LiveFile::new(store, &id, &self.claim);
-            if let Some(unheld) = live.unheld_for().filter(|t| *t > SAVED_KEPT) {
+            if let Some(unheld) = live.unheld_for().filter(|t| *t > self.saved_kept) {
                 tracing::info!("saved match {} is forgotten: no process had it for {} min", super::ids::logged(&id), unheld.as_secs() / 60);
                 store.forget(&id);
                 live.forget();

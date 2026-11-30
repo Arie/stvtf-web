@@ -540,3 +540,21 @@ fn a_saved_match_no_process_had_for_an_hour_is_not_picked_up() {
     assert!(!dir.join(&gone.id).exists() && !dir.join(given_file(&gone.id)).exists(), "and its files go");
     new.stop_all();
 }
+
+#[test]
+fn a_saved_match_is_kept_as_long_as_matches_linger() {
+    let dir = TempDir::new("handover");
+    let (old, _) = start_on(&dir);
+    let m = old.open("192.0.2.56:27020 tv", None, None).unwrap();
+    until("its recorder to say it writes", || dir.join(beat_file(&m.id)).exists());
+    old.stop_all();
+    let hours_ago = std::time::SystemTime::now() - Duration::from_hours(2);
+    for name in [m.id.clone(), beat_file(&m.id), given_file(&m.id)] {
+        std::fs::File::options().write(true).open(dir.join(name)).unwrap().set_modified(hours_ago).unwrap();
+    }
+    let mut new = Sessions::new(false, 4, 20.0);
+    new.store = Some(Store { dir: dir.to_path_buf(), keys: None });
+    new.saved_kept = Duration::from_hours(12);
+    assert_eq!(new.restore(), 1, "switched off overnight, with --linger 720");
+    new.stop_all();
+}

@@ -45,6 +45,7 @@ pub(super) fn many(options: &Options, keys: Option<&Arc<super::web::token::Keys>
         sessions.store = Some(super::matches::sessions::Store { dir: dir.clone(), keys: keys.cloned() });
         // Before matches are picked up, so they record as the new ones do.
         sessions.demos = options.relays.is_some() || options.relay_socket.is_some();
+        sessions.saved_kept = sessions.saved_kept.max(options.linger);
         let restored = sessions.restore();
         if restored > 0 {
             tracing::info!("picked up {restored} running matches");
