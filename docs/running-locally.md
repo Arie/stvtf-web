@@ -127,4 +127,16 @@ STVTF_ADMIN_KEY='a long secret' ./target/release/stvtf-web --listen 0.0.0.0:8080
 
 Enter the key on the front page. Everyone else can still watch and open rooms.
 
+### Limits
+
+- A room takes 24 TF2 clients. For a bigger audience in TF2, open more rooms, or send people to
+  the game server's own SourceTV.
+- Each room that TF2 clients are in uses one port of `--relay-ports`.
+- 512 pages can be open at once, 32 from one address.
+- One person (at a LAN: one address) can have 4 matches and 2 rooms going. Whoever entered the
+  organiser's key, and the machine the site runs on, have no such limit.
+- The site watches 20 matches at once; `--max-matches` changes that.
+- A page can run up to 60 seconds behind, to line up with a stream: put the seconds at the end
+  of its address, like `/w/<id>/overlay/45`.
+
 `--help` lists every option; [running](running.md) has the details.
