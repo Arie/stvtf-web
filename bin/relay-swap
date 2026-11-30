@@ -5,6 +5,7 @@
 # for) or the new one does not start.
 #
 # Usage: relay-swap NAME IMAGE [--check]    (--check: only make the new one and compare)
+# shellcheck disable=SC2016 # the $ in single quotes are of docker's templates
 set -euo pipefail
 # An SSH session that drops must not stop it half-way.
 trap '' HUP PIPE
@@ -55,7 +56,13 @@ environment "$old" | grep -v '=' >/dev/null && cannot_copy "its environment has 
 # it holds secrets.
 env=$(mktemp)
 took_over=false
-trap 'code=$?; rm -f "$env"; $took_over || [[ $code == 0 ]] || docker rm -f "$new" >/dev/null 2>&1; exit $code' EXIT
+tidy() {
+  local code=$?
+  rm -f "$env"
+  $took_over || [[ $code == 0 ]] || docker rm -f "$new" >/dev/null 2>&1
+  exit "$code"
+}
+trap tidy EXIT
 while IFS= read -r line; do
   echo "${line//"${was##*:}"/"${image##*:}"}"
 done < <(own environment "$old") >"$env"
@@ -134,4 +141,6 @@ else
 fi
 # The new one serves: what is left undone here, the next run does.
 took_over=true
-docker rm "$old" >/dev/null && docker rename "$new" "$old" || say "$new serves, not renamed to $old yet" >&2
+if ! { docker rm "$old" >/dev/null && docker rename "$new" "$old"; }; then
+  say "$new serves, not renamed to $old yet" >&2
+fi
