@@ -57,6 +57,33 @@ fn copy_at_most(from: impl Read, to: &mut File, max: u64) -> Result<()> {
 /// method, over `max`, too many files, zip64.
 fn demo_in_zip(mut file: File, max: u64) -> Result<Box<dyn Read>> {
     let len = file.metadata()?.len();
+    let (entries, dir) = central_dir(&mut file, len)?;
+    let demo = the_demo(&dir, entries)?;
+    if demo.flags & 1 != 0 {
+        bail!("It is encrypted");
+    }
+    if demo.packed == 0xffff_ffff || demo.unpacked == 0xffff_ffff || demo.unpacked > max {
+        bail!("Over {} MB unpacked", max >> 20);
+    }
+    let mut local = [0u8; LOCAL_LEN];
+    file.seek(SeekFrom::Start(demo.local_at))?;
+    file.read_exact(&mut local).ok().filter(|()| local.starts_with(b"PK\x03\x04")).context("Not a zip")?;
+    let data_at = demo.local_at + (LOCAL_LEN + u16_at(&local, 26) + u16_at(&local, 28)) as u64;
+    if data_at.checked_add(demo.packed).is_none_or(|to| to > len) {
+        bail!("Not a zip");
+    }
+    file.seek(SeekFrom::Start(data_at))?;
+    let data = file.take(demo.packed);
+    match demo.method {
+        0 => Ok(Box::new(data)),
+        8 => Ok(Box::new(flate2::read::DeflateDecoder::new(data))),
+        _ => bail!("Packed in a way not taken: zip it the usual way"),
+    }
+}
+
+/// How many files the zip `file` (of `len` bytes) lists, and its central directory, which lists
+/// them.
+fn central_dir(file: &mut File, len: u64) -> Result<(usize, Vec<u8>)> {
     let tail_len = len.min((END_LEN + MAX_COMMENT) as u64);
     let mut tail = vec![0u8; tail_len as usize];
     file.seek(SeekFrom::Start(len - tail_len))?;
@@ -70,6 +97,21 @@ fn demo_in_zip(mut file: File, max: u64) -> Result<Box<dyn Read>> {
     let mut dir = vec![0u8; dir_len as usize];
     file.seek(SeekFrom::Start(dir_at))?;
     file.read_exact(&mut dir)?;
+    Ok((entries, dir))
+}
+
+/// A file in a zip, as its central directory lists it.
+struct Entry {
+    flags: usize,
+    method: usize,
+    packed: u64,
+    unpacked: u64,
+    /// Where its local header is.
+    local_at: u64,
+}
+
+/// The one demo among the `entries` that `dir` lists.
+fn the_demo(dir: &[u8], entries: usize) -> Result<Entry> {
     let mut demo = None;
     let mut at = 0;
     for _ in 0..entries {
@@ -80,31 +122,17 @@ fn demo_in_zip(mut file: File, max: u64) -> Result<Box<dyn Read>> {
             if demo.is_some() {
                 bail!("More than one demo in it");
             }
-            demo = Some((u16_at(e, 8), u16_at(e, 10), u32_at(e, 20), u32_at(e, 24), u32_at(e, 42)));
+            demo = Some(Entry {
+                flags: u16_at(e, 8),
+                method: u16_at(e, 10),
+                packed: u32_at(e, 20),
+                unpacked: u32_at(e, 24),
+                local_at: u32_at(e, 42),
+            });
         }
         at += ENTRY_LEN + name_len + more;
     }
-    let (flags, method, packed, unpacked, local_at) = demo.context("No demo in it")?;
-    if flags & 1 != 0 {
-        bail!("It is encrypted");
-    }
-    if packed == 0xffff_ffff || unpacked == 0xffff_ffff || unpacked > max {
-        bail!("Over {} MB unpacked", max >> 20);
-    }
-    let mut local = [0u8; LOCAL_LEN];
-    file.seek(SeekFrom::Start(local_at))?;
-    file.read_exact(&mut local).ok().filter(|()| local.starts_with(b"PK\x03\x04")).context("Not a zip")?;
-    let data_at = local_at + (LOCAL_LEN + u16_at(&local, 26) + u16_at(&local, 28)) as u64;
-    if data_at.checked_add(packed).is_none_or(|to| to > len) {
-        bail!("Not a zip");
-    }
-    file.seek(SeekFrom::Start(data_at))?;
-    let data = file.take(packed);
-    match method {
-        0 => Ok(Box::new(data)),
-        8 => Ok(Box::new(flate2::read::DeflateDecoder::new(data))),
-        _ => bail!("Packed in a way not taken: zip it the usual way"),
-    }
+    demo.context("No demo in it")
 }
 
 #[cfg(test)]
