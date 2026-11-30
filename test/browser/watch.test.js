@@ -131,6 +131,23 @@ test("the page shows the match: map, players, kills", async () => {
   await page.close();
 });
 
+test("a page that is not drawn, as in a hidden tab, still handles its events", async () => {
+  const { page, errors } = await open();
+  await page.addInitScript(() => (window.requestAnimationFrame = () => 0));
+  await page.goto(base);
+  // Not until(): by default it waits on the frames this page does not get.
+  await page.waitForFunction(() => window.viewState?.lastPlayers.length >= 12, null, { timeout: WAIT, polling: 100 });
+  // Longer than the snapshots kept: an event from before them was left waiting.
+  await page.waitForTimeout(5000);
+  const [oldest, first] = await page.evaluate(() => {
+    const { events, snaps } = window.viewState;
+    return [Math.min(...events.map(e => e.tick)), snaps[0].tick];
+  });
+  assert.ok(oldest >= first, `an event of tick ${oldest} waits, the snapshots start at ${first}`);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test("Tab moves focus for a viewer using the keyboard", async () => {
   const { page, errors } = await open();
   await page.goto(base);

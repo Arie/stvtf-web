@@ -1,7 +1,7 @@
 import { drawBuildings } from "./map/buildings.js";
 import { followAction, mirror } from "./map/camera.js";
 import { OVERLAY, afterDraw, canvas, ctx, state, renderTick, canvasSize, optOn } from "./core/core.js";
-import { EMBEDDED, embedState } from "./embed/embed.js";
+import { embedState } from "./embed/embed.js";
 import { fireEvents } from "./map/events.js";
 import { updatePanel, renderScoreboard, shownScore } from "./panel/hud.js";
 import { layerOn, renderSettings } from "./core/layers.js";
@@ -173,8 +173,8 @@ function drawFrame(f, tick) {
   updatePanel(f.players, f.snap);
 }
 
-// Browsers stop animation frames in an iframe scrolled out of view: playback, and with it the
-// parent page's messages, then goes on without drawing.
+// Browsers stop animation frames in a hidden tab and in an iframe scrolled out of view: playback
+// then goes on without drawing, so the events do not pile up and the parent page still hears them.
 const UNDRAWN_MS = 250;
 function advance() {
   if (performance.now() - lastDraw < UNDRAWN_MS) return;
@@ -194,11 +194,10 @@ initVoice();
 openStream();
 
 requestAnimationFrame(frame);
-if (EMBEDDED)
-  setInterval(() => {
-    try {
-      advance();
-    } catch (e) {
-      console.error(e);
-    }
-  }, UNDRAWN_MS);
+setInterval(() => {
+  try {
+    advance();
+  } catch (e) {
+    console.error(e);
+  }
+}, UNDRAWN_MS);
