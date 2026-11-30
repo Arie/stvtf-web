@@ -43,6 +43,18 @@ impl View {
             View::Admin { .. } => "admin",
         }
     }
+
+    /// Whether its numbers are on the map and its area is not empty. A follow gives both `w` and
+    /// `h`, or neither.
+    fn fits(&self) -> bool {
+        let area = |vs: &[f64], w: f64, h: f64| vs.iter().all(|&v| on_map(v)) && w > 0.0 && h > 0.0;
+        match *self {
+            View::Admin { cx, cy, w, h, rot } => area(&[cx, cy, w, h, rot], w, h),
+            View::Follow { w: Some(w), h: Some(h), .. } => area(&[w, h], w, h),
+            View::Follow { w: None, h: None, .. } | View::Free | View::Auto => true,
+            View::Follow { .. } => false,
+        }
+    }
 }
 
 /// A view as an admin's page sends it: `take` when they chose it, which sets the kind of view;
@@ -79,14 +91,7 @@ impl Room {
     /// Admin `guest` sets how everyone sees the map.
     pub(crate) fn set_view(&self, post: &ViewPost, guest: &str) -> Result<()> {
         let view = &post.view;
-        let area = |vs: &[f64], w: f64, h: f64| vs.iter().all(|&v| on_map(v)) && w > 0.0 && h > 0.0;
-        let fits = match *view {
-            View::Admin { cx, cy, w, h, rot } => area(&[cx, cy, w, h, rot], w, h),
-            View::Follow { w: Some(w), h: Some(h), .. } => area(&[w, h], w, h),
-            View::Follow { w: None, h: None, .. } | View::Free | View::Auto => true,
-            View::Follow { .. } => false,
-        };
-        if !fits {
+        if !view.fits() {
             bail!("cannot set a view off the map");
         }
         if post.page.len() > MAX_PAGE {
