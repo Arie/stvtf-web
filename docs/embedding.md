@@ -17,7 +17,7 @@ map shows it, so after any delay. Players are `{id, name, steamid, steamid64, te
 | `map` | `map`: loaded, also after a map change |
 | `status` | `state`: the SourceTV connection (`full` is live, `map_change`, `disconnected`, …) |
 | `state` | twice a second: `map`, `score` `{red, blue}`, `players` with `alive`, `hp`, `max_hp`, `weapon` (`{item, clip, image}`: item definition index, rounds loaded, picture URL; or null) |
-| `event` | `event`: what the feed and chat show (`kill`, `uber`, `medic_death`, `point_captured`, `capture_blocked`, `flag`, `round_start`, `round_win`, `chat`, `voice_command`, …) as stvtf emits it, without per-shot and per-hit effects; `players`: those it names, by id |
+| `event` | `event`: what the feed and chat show (`kill`, `uber`, `medic_death`, `point_captured`, `capture_blocked`, `flag`, `round_start`, `round_win`, `chat`, …) as stvtf emits it, without per-shot and per-hit effects; `players`: those it names, by id |
 
 | to the map, `type` | |
 |---|---|
@@ -29,7 +29,9 @@ frame.contentWindow.postMessage({ stvtf: 1, type: "follow", steamid: "[U:1:23170
 addEventListener("message", e => { if (e.origin === "https://stv.tf" && e.data?.stvtf === 1) console.log(e.data); });
 ```
 
-Event fields follow stvtf's output and may change. A `kill` adds what the feed works out: `icon`
+Event fields follow stvtf's output and may change. `voice_command`, `server_text` and the other
+[detail lines](viewer.md#what-it-shows) come only while the page shows a layer that needs them: by
+default on the main view, not on the overlay. A `kill` adds what the feed works out: `icon`
 (weapon, headshot or backstab variant; null if none), `icon_box` `{url, x, y, w, h}` in the
 sprite, `streak` (attacker's kills within 10 s; 2+ is a multikill) and `airshot`.
 
