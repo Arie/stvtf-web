@@ -286,32 +286,9 @@ pub(crate) fn serve(socket: &Path, relays: &Arc<Relays>, lease: Duration, stop: 
     let listener = UnixListener::bind(socket).with_context(|| format!("cannot listen on {}", socket.display()))?;
     tracing::info!("relays at {}", socket.display());
     let (leaving, file) = (rooms.clone(), handed_at(socket));
-    std::thread::spawn(move || {
-        while !stop.load(Ordering::Relaxed) {
-            std::thread::sleep(STOP_POLL);
-        }
-        // Held until the process ends: stv.tf gets no answer meanwhile, and waits. Told its room
-        // is gone, it would start another relay and stop the one handed over.
-        let mut held = lock(&leaving);
-        match hand_over(&mut held, &file) {
-            Ok(clients) => tracing::info!("relays stopping: {clients} clients handed over"),
-            Err(e) => fault!("relays stopping: clients not handed over: {e:#}"),
-        }
-        std::process::exit(0);
-    });
+    std::thread::spawn(move || hand_over_on_stop(&leaving, &file, stop));
     let reaped = rooms.clone();
-    std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(REAP_EVERY);
-            lock(&reaped).retain(|room, l| {
-                let keep = l.seen.elapsed() < lease && !l.relay.stopped();
-                if !keep {
-                    tracing::info!("relay of room {} stopped", logged(room));
-                }
-                keep
-            });
-        }
-    });
+    std::thread::spawn(move || reap(&reaped, lease));
     for conn in listener.incoming() {
         let Ok(conn) = conn else { continue };
         let (rooms, relays) = (rooms.clone(), relays.clone());
@@ -320,6 +297,35 @@ pub(crate) fn serve(socket: &Path, relays: &Arc<Relays>, lease: Duration, stop: 
         });
     }
     Ok(())
+}
+
+/// Once told to `stop`, hands the TF2 clients over to `file` and ends the process.
+fn hand_over_on_stop(rooms: &Rooms, file: &Path, stop: &AtomicBool) -> ! {
+    while !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(STOP_POLL);
+    }
+    // Held until the process ends: stv.tf gets no answer meanwhile, and waits. Told its room is
+    // gone, it would start another relay and stop the one handed over.
+    let mut held = lock(rooms);
+    match hand_over(&mut held, file) {
+        Ok(clients) => tracing::info!("relays stopping: {clients} clients handed over"),
+        Err(e) => fault!("relays stopping: clients not handed over: {e:#}"),
+    }
+    std::process::exit(0);
+}
+
+/// Every [`REAP_EVERY`], stops the relays not asked about for `lease` and drops those that stopped.
+fn reap(rooms: &Rooms, lease: Duration) -> ! {
+    loop {
+        std::thread::sleep(REAP_EVERY);
+        lock(rooms).retain(|room, l| {
+            let keep = l.seen.elapsed() < lease && !l.relay.stopped();
+            if !keep {
+                tracing::info!("relay of room {} stopped", logged(room));
+            }
+            keep
+        });
+    }
 }
 
 /// Answers the requests on one connection.
