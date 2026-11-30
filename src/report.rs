@@ -27,7 +27,7 @@ static PAGE_HUB: OnceLock<sentry::Hub> = OnceLock::new();
 /// the process ends: when dropped, it sends what is left.
 pub(crate) fn start(process: &'static str) -> sentry::ClientInitGuard {
     let region = std::env::var("STVTF_REGION").ok().filter(|r| !r.is_empty());
-    let mut options = sentry::ClientOptions::new();
+    let mut options = options();
     options.server_name = region.clone().map(Into::into);
     let guard = sentry::init(options);
     sentry::configure_scope(|scope| {
@@ -47,6 +47,25 @@ pub(crate) fn start(process: &'static str) -> sentry::ClientInitGuard {
     });
     let _ = PAGE_HUB.set(pages);
     guard
+}
+
+/// What Sentry is told with: an event goes without its request's query.
+fn options() -> sentry::ClientOptions {
+    let mut options = sentry::ClientOptions::new();
+    options.before_send = Some(Arc::new(|event| Some(without_query(event))));
+    options
+}
+
+/// `event` without the query of the request it was raised in: a link's token is in it
+/// (`/start?t=`, `/signed_in?t=`), good until it expires.
+fn without_query(mut event: Event<'static>) -> Event<'static> {
+    if let Some(request) = &mut event.request {
+        request.query_string = None;
+        if let Some(url) = &mut request.url {
+            url.set_query(None);
+        }
+    }
+    event
 }
 
 /// Logs `text` as an error and tells Sentry. Faults with the same `kind` (the format string) are
@@ -264,6 +283,26 @@ mod tests {
         assert!(!due("a test's fault {}", now + ONCE_IN / 2));
         assert!(due("another of a test {}", now));
         assert!(due("a test's fault {}", now + ONCE_IN));
+    }
+
+    #[test]
+    fn a_fault_in_a_request_is_told_without_the_requests_query() {
+        use sentry::integrations::tower::SentryHttpLayer;
+        use tower::{Layer, ServiceExt};
+
+        let asked = || {
+            let faulty = tower::service_fn(|_: axum::http::Request<()>| async {
+                sentry::capture_message("a test's fault", Level::Error);
+                Ok::<_, std::convert::Infallible>(axum::http::Response::new(()))
+            });
+            let request = axum::http::Request::get("http://stv.tf/start?t=secret&format=json").body(()).unwrap();
+            let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+            runtime.block_on(SentryHttpLayer::new().layer(faulty).oneshot(request)).unwrap();
+        };
+        let events = sentry::test::with_captured_events_options(asked, options());
+        let request = events[0].request.as_ref().unwrap();
+        assert_eq!(request.url.as_ref().map(ToString::to_string).as_deref(), Some("http://stv.tf/start"));
+        assert_eq!(request.query_string, None);
     }
 
     #[test]
