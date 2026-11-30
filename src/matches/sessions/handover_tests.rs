@@ -492,3 +492,29 @@ fn a_release_told_to_stop_does_not_wait_for_a_match_that_gave_up() {
     assert!(took < ASK_WAIT / 2, "{took:?}");
     new.stop_all();
 }
+
+#[test]
+fn a_match_being_picked_up_does_not_hold_up_the_others() {
+    let dir = TempDir::new("handover");
+    let (new, _) = start_on(&dir);
+    // A saved match whose recording takes its time to read: a pipe, read once it is written to.
+    let id = random_id();
+    std::fs::write(dir.join(&id), r#"{"server":"192.0.2.53:27020","password":"tv","owner":null,"map":"cp_a","history":[]}"#).unwrap();
+    let pipe = dir.join(live_file(&id));
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    std::thread::scope(|scope| {
+        let picking = scope.spawn(|| new.get(&id));
+        // Opens once the pick-up reads it.
+        let writer = std::fs::File::options().write(true).open(&pipe).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sessions = &new;
+        scope.spawn(move || tx.send(sessions.list().len()));
+        let listed = rx.recv_timeout(Duration::from_secs(2));
+        std::fs::remove_file(&pipe).unwrap();
+        drop(writer);
+        assert_eq!(listed, Ok(0), "the matches are listed meanwhile");
+        assert!(picking.join().unwrap().is_some());
+    });
+    assert_eq!(new.list().len(), 1);
+    new.stop_all();
+}

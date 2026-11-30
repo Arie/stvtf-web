@@ -60,11 +60,14 @@ pub struct Sessions {
     pub demos: bool,
     /// This process's mark in the store, once it took the folder over.
     pub(super) claim: String,
+    /// Held while a saved match is picked up, so that it is picked up once: its recording is
+    /// read from its file then, which is not done under the lock on `map`.
+    picking: Mutex<()>,
 }
 
 impl Sessions {
     pub fn new(public: bool, max: usize, hz: f32) -> Self {
-        Sessions { map: Mutex::default(), public, max, hz, store: None, demos: false, claim: random_id() }
+        Sessions { map: Mutex::default(), public, max, hz, store: None, demos: false, claim: random_id(), picking: Mutex::default() }
     }
 
     pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Session>>> {
@@ -74,15 +77,22 @@ impl Sessions {
     /// The session `id`, or one the release this process replaces started after this one took
     /// over its folder, picked up as its page reconnects here.
     pub fn get(&self, id: &str) -> Option<Arc<Session>> {
-        let mut map = self.lock();
-        if let Some(s) = map.get(id) {
-            return Some(s.clone());
+        let known = |id: &str| self.lock().get(id).cloned();
+        if let Some(s) = known(id) {
+            return Some(s);
         }
         let store = self.store.as_ref()?;
         if !is_id(id) || !store.path(id).exists() {
             return None;
         }
-        self.pick_up(&mut map, store, id)
+        let _picking = lock(&self.picking);
+        // Another page of it may have picked it up meanwhile.
+        if let Some(s) = known(id) {
+            return Some(s);
+        }
+        let s = self.pick_up(store, id)?;
+        self.lock().insert(s.id.clone(), s.clone());
+        Some(s)
     }
 
     /// The matches watched live now.
@@ -142,7 +152,8 @@ impl Sessions {
         }
         self.check_person(&mut map, by)?;
         self.check_room(&mut map)?;
-        let s = self.start(&mut map, random_id(), server, password, owner.map(str::to_string), SharedHub::default(), false);
+        let s = self.start(random_id(), server, password, owner.map(str::to_string), SharedHub::default(), false);
+        map.insert(s.id.clone(), s.clone());
         if let Some(by) = by {
             let _ = s.by.set(by.to_string());
         }
@@ -281,11 +292,9 @@ impl Sessions {
     }
 
     /// Watches `server` as session `id`, recording it (`resume`: going on from its saved recording,
-    /// before the watcher makes any demo, so the demos go on from its loads).
-    #[expect(clippy::too_many_arguments, reason = "a session's parts")]
+    /// before the watcher makes any demo, so the demos go on from its loads). Not in the map yet.
     pub(super) fn start(
         &self,
-        map: &mut HashMap<String, Arc<Session>>,
         id: String,
         server: SocketAddr,
         password: String,
@@ -309,7 +318,6 @@ impl Sessions {
             watcher.done.store(true, Ordering::Relaxed);
         });
         *lock(&s.thread) = Some(thread);
-        map.insert(s.id.clone(), s.clone());
         s
     }
 
@@ -321,19 +329,24 @@ impl Sessions {
             fault!("taking over {}: {e:#}", store.dir.display());
         }
         let Ok(entries) = std::fs::read_dir(&store.dir) else { return 0 };
-        let mut map = self.lock();
+        let _picking = lock(&self.picking);
         let mut restored = 0;
         for entry in entries.flatten() {
             let id = entry.file_name().to_string_lossy().into_owned();
-            if is_id(&id) && !map.contains_key(&id) && self.pick_up(&mut map, store, &id).is_some() {
+            if is_id(&id)
+                && !self.lock().contains_key(&id)
+                && let Some(s) = self.pick_up(store, &id)
+            {
+                self.lock().insert(id, s);
                 restored += 1;
             }
         }
         restored
     }
 
-    /// Watches the match saved as `id` again, or drops its file if it cannot be read.
-    pub(super) fn pick_up(&self, map: &mut HashMap<String, Arc<Session>>, store: &Store, id: &str) -> Option<Arc<Session>> {
+    /// Watches the match saved as `id` again, or drops its file if it cannot be read. Not in the
+    /// map yet, and not to be called with the map locked: it reads the match's recording so far.
+    pub(super) fn pick_up(&self, store: &Store, id: &str) -> Option<Arc<Session>> {
         let Ok(saved) = store.load(id) else {
             fault!("dropping unreadable saved match {id}");
             store.forget(id);
@@ -345,7 +358,7 @@ impl Sessions {
             h.map = saved.map;
             h.history = saved.history.into_iter().map(Into::into).collect();
         }
-        let s = self.start(map, id.to_string(), saved.server, saved.password, saved.owner, hub, true);
+        let s = self.start(id.to_string(), saved.server, saved.password, saved.owner, hub, true);
         if let Some(by) = saved.by {
             let _ = s.by.set(by);
         }
