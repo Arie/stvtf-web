@@ -53,7 +53,8 @@ settings() {
   VERSION=x kamal config -d "$1" | ruby -ryaml -rjson -rdigest -e \
     'puts Digest::SHA256.hexdigest(YAML.load(STDIN.read, aliases: true, permitted_classes: [Symbol])[:accessories]["relay"].to_json)'
 }
-# The mark of the settings region $1's relay container was made with ($2 given: sets it).
+# The mark of the settings region $1's relay container was made with ($2 given: sets it). Set
+# only when Kamal has just made the container from config/: a copy keeps the settings it had.
 made_with() {
   if [[ -n ${2:-} ]]; then
     kamal server exec -d "$1" -q "echo $2 > .kamal/stvtf-relay.settings" >/dev/null
@@ -65,9 +66,21 @@ made_with() {
 status=0
 for d in "${regions[@]}"; do
   want=$(settings "$d")
-  details=$(kamal accessory details relay -d "$d" 2>/dev/null || true)
+  if ! details=$(kamal accessory details relay -d "$d" 2>&1); then
+    echo "$d: could not ask the host for its relays, left: $details" >&2
+    status=1
+    continue
+  fi
   if ! grep -q "Up " <<<"$details"; then
-    kamal accessory boot relay -d "$d" && made_with "$d" "$want" || status=1
+    # Kamal boots nothing when a container is there, stopped: its settings may be older.
+    if ! booted=$(kamal accessory boot relay -d "$d" 2>&1 | tee /dev/stderr); then
+      status=1
+    elif grep -q "Skipping booting" <<<"$booted"; then
+      echo "$d: the relay container is there but not running: kamal accessory reboot relay -d $d" >&2
+      status=1
+    else
+      made_with "$d" "$want" || status=1
+    fi
     continue
   fi
   tag=$(grep -o 'stvtf:[A-Za-z0-9_]*' <<<"$details" | head -1 | cut -d: -f2)
@@ -88,12 +101,13 @@ for d in "${regions[@]}"; do
   # changed, or if that fails.
   have=$(made_with "$d")
   swap="echo $(base64 -w0 bin/relay-swap) | base64 -d | bash -s -- stvtf-relay ghcr.io/arie/stvtf:$version"
-  if [[ -n $have && $have != "$want" ]]; then
-    echo "$d: the relay's settings in config/ changed: restarting the Kamal way"
+  if [[ $have != "$want" ]]; then
+    # Without a mark nobody knows what the container was made with: a copy could keep old settings.
+    if [[ -n $have ]]; then why="changed"; else why="may not be the container's"; fi
+    echo "$d: the relay's settings in config/ $why: restarting the Kamal way"
     kamal accessory reboot relay -d "$d" && made_with "$d" "$want" || status=1
   elif kamal server exec -d "$d" -q "$swap"; then
-    # No mark yet: the container was made by Kamal with these settings.
-    [[ -n $have ]] || made_with "$d" "$want"
+    :
   else
     echo "$d: restarting the Kamal way" >&2
     kamal accessory reboot relay -d "$d" && made_with "$d" "$want" || status=1
