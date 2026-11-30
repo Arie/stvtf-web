@@ -22,7 +22,7 @@ pub(crate) fn ground(cache: &Path, map: &str) -> Option<Arc<Ground>> {
     if let Some((_, g)) = lock(&KEPT).iter().find(|(m, _)| m == map) {
         return Some(g.clone());
     }
-    let json = super::super::cache::map_geometry(cache, map, false).ok()?;
+    let json = super::super::cache::map_geometry(cache, map, super::super::cache::MapFrom::Built).ok()?;
     let g = Arc::new(Ground::from_json(&json).ok()?);
     let mut kept = lock(&KEPT);
     if kept.len() >= MAX_GROUNDS {

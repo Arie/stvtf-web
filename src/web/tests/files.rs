@@ -200,8 +200,7 @@ fn map_geometry_is_gzipped_for_browsers_that_take_it() {
     assert_eq!(body, json.as_bytes());
 }
 
-/// A cache holding a BSP that cannot be built: it is gone once a build was tried, no network
-/// needed.
+/// A cache holding a BSP that cannot be built: a build of it fails with no network needed.
 fn broken_map(name: &str) -> (TempDir, PathBuf) {
     let dir = TempDir::new("map");
     let bsp = dir.join(format!("{name}.bsp"));
@@ -225,7 +224,21 @@ fn with_many_matches_only_a_map_being_watched_is_built() {
     publish(&m.hub, &server("cp_watched"));
     let tried = get(&app, "/map/cp_watched", "");
     assert!(tried.starts_with("HTTP/1.1 404") && !tried.contains("cannot find a match on"), "{tried}");
-    assert!(!bsp.exists(), "built, and dropped when it turned out broken");
+    assert!(bsp.exists(), "what was put in the cache stays there");
+}
+
+#[test]
+fn offline_a_watched_map_is_built_only_from_the_cache() {
+    let dir = TempDir::new("offlinemap");
+    let hub = SharedHub::default();
+    publish(&hub, &server("cp_far"));
+    let mut app = app(Matches::One(hub));
+    (app.cache, app.offline) = (dir.to_path_buf(), true);
+    for path in ["/map/cp_far", "/sight/cp_far"] {
+        let said = get(&app, path, "");
+        assert!(said.starts_with("HTTP/1.1 404") && said.contains("cannot find cp_far.bsp in the cache"), "{said}");
+    }
+    assert!(get(&app, "/overview/overviews.json", "").starts_with("HTTP/1.1 404"));
 }
 
 #[test]

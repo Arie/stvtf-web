@@ -12,6 +12,7 @@ pub(crate) const DEFAULT_TV_PASSWORD: &str = "tv";
 const DEFAULT_TV_PORT: u16 = 27020;
 
 /// Live top-down viewer of a TF2 match in the browser.
+#[expect(clippy::struct_excessive_bools, reason = "each a switch of the command line")]
 #[derive(Parser)]
 #[command(
     name = "stvtf-web",
@@ -75,6 +76,9 @@ struct Cli {
     /// Leave building the most played maps to their first viewers.
     #[arg(long)]
     no_warm: bool,
+    /// Fetch no maps or overviews: only what the cache has.
+    #[arg(long)]
+    offline: bool,
     /// Each room is also a `SourceTV` address for TF2 clients, on a port of this range.
     #[arg(long, value_name = "A-B", value_parser = port_range, requires = "relay_host")]
     relay_ports: Option<RangeInclusive<u16>>,
@@ -93,6 +97,7 @@ struct Cli {
 }
 
 /// The command line's options, or their defaults.
+#[expect(clippy::struct_excessive_bools, reason = "each a switch of the command line")]
 pub(crate) struct Options {
     /// The server to watch, and the password its connect string gives: one match at `/`.
     pub(crate) connect: Option<(String, Option<String>)>,
@@ -116,6 +121,8 @@ pub(crate) struct Options {
     pub(crate) behind_proxy: bool,
     /// Leave building the most played maps to their first viewers.
     pub(crate) no_warm: bool,
+    /// Fetch no maps or overviews: only what the cache has.
+    pub(crate) offline: bool,
     /// Rooms relayed to TF2 clients: on these ports, at this host.
     pub(crate) relays: Option<(String, RangeInclusive<u16>)>,
     /// The relay process to ask for rooms' relays, instead of running them here.
@@ -158,6 +165,7 @@ impl Options {
             public: cli.public,
             behind_proxy: cli.behind_proxy,
             no_warm: cli.no_warm,
+            offline: cli.offline,
             relays: cli.relay_host.zip(cli.relay_ports),
             relay_socket: cli.relay_socket,
             relay_daemon: cli.relay_daemon,
@@ -254,6 +262,7 @@ mod tests {
         assert_eq!((defaults.listen.as_str(), defaults.max_matches, defaults.public), ("127.0.0.1:8080", 20, false));
         assert_eq!(options(&["--base-path", "/live/"]).unwrap().base_path, "/live");
         assert!(!defaults.no_warm && options(&["--no-warm"]).unwrap().no_warm);
+        assert!(!defaults.offline && options(&["--offline"]).unwrap().offline);
         assert!(!defaults.behind_proxy && options(&["--behind-proxy"]).unwrap().behind_proxy);
         let relayed = options(&["--relay-ports", "27100-27109", "--relay-host", "stv.tf"]).unwrap();
         assert_eq!(relayed.relays, Some(("stv.tf".to_string(), 27100..=27109)));

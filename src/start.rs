@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use super::app::{App, Matches, is_name};
 use super::sync::lock;
 use crate::cli::{DEFAULT_TV_PASSWORD, Options};
-use crate::maps::cache::{demostf_maps, map_geometry_gzip, overview, warm_maps};
+use crate::maps::cache::{MapFrom, demostf_maps, map_geometry_gzip, overview, warm_maps};
 use crate::matches::hub::{SharedHub, watch_into};
 use crate::matches::replay::replay;
 use crate::matches::sessions::Sessions;
@@ -19,11 +19,11 @@ use crate::matches::sessions::Sessions;
 pub(super) fn warm(app: &App) {
     let known = {
         let _one_at_a_time = lock(&app.overviews);
-        demostf_maps(&app.cache)
+        demostf_maps(&app.cache, false)
     };
     for map in known {
         let _one_at_a_time = lock(&app.overviews);
-        if let Err(e) = overview(&app.cache, &format!("{map}.webp")) {
+        if let Err(e) = overview(&app.cache, &format!("{map}.webp"), false) {
             tracing::info!("overview of {map}: {e}");
         }
     }
@@ -31,7 +31,7 @@ pub(super) fn warm(app: &App) {
         let map_lock = app.map_lock(name);
         let _one_at_a_time = lock(&map_lock);
         // Gzipped too: browsers take that, and the JSON is made on the way.
-        if let Err(e) = map_geometry_gzip(&app.cache, name, true) {
+        if let Err(e) = map_geometry_gzip(&app.cache, name, MapFrom::Fastdl) {
             tracing::info!("{name}: {e}");
         }
     }

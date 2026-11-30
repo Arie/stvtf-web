@@ -60,6 +60,7 @@ fn main() -> Result<()> {
     let app = Arc::new(App {
         matches,
         cache: options.cache.clone(),
+        offline: options.offline,
         backpack: options.backpack.clone(),
         maps: Mutex::default(),
         overviews: Mutex::new(()),
@@ -86,7 +87,7 @@ fn main() -> Result<()> {
     let mut keeper = None;
     if let Matches::Many(_) = app.matches {
         keeper = Some(keep_house(app.clone(), &STOP));
-        if !options.no_warm {
+        if !options.no_warm && !options.offline {
             let warming = app.clone();
             std::thread::spawn(move || warm(&warming));
         }

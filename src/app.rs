@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::sync::lock;
+use crate::maps::cache::MapFrom;
 use crate::matches::hub::SharedHub;
 use crate::matches::sessions::Sessions;
 use crate::web::MAX_STREAMS_PER_CLIENT;
@@ -31,6 +32,8 @@ pub(super) enum Matches {
 pub(super) struct App {
     pub(super) matches: Matches,
     pub(super) cache: PathBuf,
+    /// Fetch no maps or overviews: only what the cache has (`--offline`).
+    pub(super) offline: bool,
     /// The backpack pictures and `items.json`.
     pub(super) backpack: PathBuf,
     /// One build of each map at a time; a map being built does not hold up the others.
@@ -80,6 +83,15 @@ impl App {
             Matches::Many(sessions) => sessions.on_map(map),
         };
         watched || self.rooms.on_map(map)
+    }
+
+    /// What map `name` may be built from, if it is not built yet.
+    pub(super) fn map_from(&self, name: &str) -> MapFrom {
+        match (self.on_map(name), self.offline) {
+            (false, _) => MapFrom::Built,
+            (true, true) => MapFrom::Cache,
+            (true, false) => MapFrom::Fastdl,
+        }
     }
 
     /// The lock around building map `name`.

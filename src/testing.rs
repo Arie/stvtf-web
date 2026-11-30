@@ -134,6 +134,7 @@ pub(crate) fn app(matches: Matches) -> TestApp {
     TestApp(Arc::new(App {
         matches,
         cache: PathBuf::from("unused"),
+        offline: false,
         backpack: PathBuf::from("unused"),
         maps: Mutex::default(),
         overviews: Mutex::new(()),

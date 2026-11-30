@@ -26,13 +26,23 @@ pub(crate) fn warm_maps() -> impl Iterator<Item = &'static str> {
     WARM.lines().filter(|l| !l.is_empty() && !l.starts_with('#'))
 }
 
-/// Builds a map that is not in the cache yet only when `fetch`: otherwise anyone could have every
-/// map on fastdl downloaded and kept here.
-pub(crate) fn map_geometry(cache: &Path, name: &str, fetch: bool) -> Result<Vec<u8>> {
-    map_geometry_from(FASTDL, cache, name, fetch)
+/// What a map that is not built yet may be built from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MapFrom {
+    /// Nothing: only a map being watched is built, or anyone could have every map on fastdl
+    /// downloaded and kept here.
+    Built,
+    /// Its `.bsp` in the cache, put there by hand (`--offline`).
+    Cache,
+    /// That, else fastdl's.
+    Fastdl,
 }
 
-fn map_geometry_from(fastdl: &str, cache: &Path, name: &str, fetch: bool) -> Result<Vec<u8>> {
+pub(crate) fn map_geometry(cache: &Path, name: &str, from: MapFrom) -> Result<Vec<u8>> {
+    map_geometry_from(FASTDL, cache, name, from)
+}
+
+fn map_geometry_from(fastdl: &str, cache: &Path, name: &str, from: MapFrom) -> Result<Vec<u8>> {
     if !is_name(name, b"_") {
         bail!("cannot use that map name");
     }
@@ -41,45 +51,39 @@ fn map_geometry_from(fastdl: &str, cache: &Path, name: &str, fetch: bool) -> Res
     if let Ok(body) = std::fs::read(&json) {
         return Ok(body);
     }
-    if !fetch {
+    if from == MapFrom::Built {
         bail!("cannot find a match on {name}");
     }
+    let fastdl = (from == MapFrom::Fastdl).then_some(fastdl);
     let body = built_from_bsp(fastdl, cache, name, |data| Ok(serde_json::to_vec(&bsp::geometry(data)?)?))?;
     write_atomic(&json, &body)?;
     Ok(body)
 }
 
-/// What `build` makes of the map's BSP, read from the cache or else downloaded from fastdl. The
-/// BSP is deleted afterwards: only a version bump in a cached file's name needs it again, and the
-/// most played maps add up to GBs.
-fn built_from_bsp(fastdl: &str, cache: &Path, name: &str, build: impl Fn(&[u8]) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
-    let bsp_path = cache.join(format!("{name}.bsp"));
-    let data = if let Ok(d) = std::fs::read(&bsp_path) {
-        d
-    } else {
-        let mut d = Vec::new();
-        // One byte over the limit tells a map that is too big from one that just fits.
-        ureq::get(&format!("{fastdl}{name}.bsp")).timeout(MAP_WITHIN).call()?.into_reader().take(MAX_BSP + 1).read_to_end(&mut d)?;
-        if d.len() as u64 > MAX_BSP {
-            bail!("cannot take {name}.bsp: over {} MiB", MAX_BSP >> 20);
-        }
-        write_atomic(&bsp_path, &d)?;
-        d
-    };
-    // The BSP is removed even when the build fails: a broken download would otherwise fail every
-    // request for this map. The next request fetches it again.
-    let made = build(&data);
-    let _ = std::fs::remove_file(&bsp_path);
-    made
+/// What `build` makes of the map's BSP: the one put in the cache, which stays there, else
+/// fastdl's (none: offline). A downloaded one is not kept: only a version bump in a cached file's
+/// name needs it again, and the most played maps add up to GBs.
+fn built_from_bsp(fastdl: Option<&str>, cache: &Path, name: &str, build: impl Fn(&[u8]) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
+    if let Ok(data) = std::fs::read(cache.join(format!("{name}.bsp"))) {
+        return build(&data);
+    }
+    let Some(fastdl) = fastdl else { bail!("cannot find {name}.bsp in the cache") };
+    let mut data = Vec::new();
+    // One byte over the limit tells a map that is too big from one that just fits.
+    ureq::get(&format!("{fastdl}{name}.bsp")).timeout(MAP_WITHIN).call()?.into_reader().take(MAX_BSP + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > MAX_BSP {
+        bail!("cannot take {name}.bsp: over {} MiB", MAX_BSP >> 20);
+    }
+    build(&data)
 }
 
 /// What blocks a camera's sight on a map (`bsp::sight`), gzipped: built like its geometry, when
 /// first asked for.
-pub(crate) fn map_sight(cache: &Path, name: &str, fetch: bool) -> Result<Vec<u8>> {
-    map_sight_from(FASTDL, cache, name, fetch)
+pub(crate) fn map_sight(cache: &Path, name: &str, from: MapFrom) -> Result<Vec<u8>> {
+    map_sight_from(FASTDL, cache, name, from)
 }
 
-fn map_sight_from(fastdl: &str, cache: &Path, name: &str, fetch: bool) -> Result<Vec<u8>> {
+fn map_sight_from(fastdl: &str, cache: &Path, name: &str, from: MapFrom) -> Result<Vec<u8>> {
     if !is_name(name, b"_") {
         bail!("cannot use that map name");
     }
@@ -87,11 +91,11 @@ fn map_sight_from(fastdl: &str, cache: &Path, name: &str, fetch: bool) -> Result
     if let Ok(body) = std::fs::read(&path) {
         return Ok(body);
     }
-    if !fetch {
+    if from == MapFrom::Built {
         bail!("cannot find a match on {name}");
     }
     std::fs::create_dir_all(cache)?;
-    let body = built_from_bsp(fastdl, cache, name, |data| {
+    let body = built_from_bsp((from == MapFrom::Fastdl).then_some(fastdl), cache, name, |data| {
         let mut gz = GzEncoder::new(Vec::new(), Compression::best());
         gz.write_all(&bsp::sight(data)?)?;
         Ok(gz.finish()?)
@@ -101,7 +105,7 @@ fn map_sight_from(fastdl: &str, cache: &Path, name: &str, fetch: bool) -> Result
 }
 
 /// `map_geometry` gzipped, kept next to the JSON so a map is compressed once, not on every load.
-pub(crate) fn map_geometry_gzip(cache: &Path, name: &str, fetch: bool) -> Result<Vec<u8>> {
+pub(crate) fn map_geometry_gzip(cache: &Path, name: &str, from: MapFrom) -> Result<Vec<u8>> {
     if !is_name(name, b"_") {
         bail!("cannot use that map name");
     }
@@ -110,7 +114,7 @@ pub(crate) fn map_geometry_gzip(cache: &Path, name: &str, fetch: bool) -> Result
     if let Ok(body) = std::fs::read(&path) {
         return Ok(body);
     }
-    let json = map_geometry(cache, name, fetch)?;
+    let json = map_geometry(cache, name, from)?;
     let mut gz = GzEncoder::new(Vec::new(), Compression::best());
     gz.write_all(&json)?;
     let body = gz.finish()?;
@@ -129,12 +133,13 @@ pub(crate) fn geometry_path(cache: &Path, name: &str) -> PathBuf {
 /// (see `rendered_bounds`) and demos.tf's. `<map>.large.webp` is a rendered image, `<map>.webp`
 /// demos.tf's, and `boundaries.json` demos.tf's own list. demos.tf's are kept in the cache so
 /// viewers do not each load them from demos.tf's own server. Its list is fetched again after a
-/// day; while demos.tf is down, what the cache has is served.
+/// day; while demos.tf is down, and when `offline` (then without asking), what the cache has is
+/// served.
 ///
 /// The rendered ones have addresses of their own because browsers keep these files for a day: a
 /// page with yesterday's list must not get a new image under an old name, to place by old bounds.
-pub(crate) fn overview(cache: &Path, file: &str) -> Result<Vec<u8>> {
-    overview_from(DEMOSTF, cache, file)
+pub(crate) fn overview(cache: &Path, file: &str, offline: bool) -> Result<Vec<u8>> {
+    overview_from((!offline).then_some(DEMOSTF), cache, file)
 }
 
 /// How long a map's file and an overview may take to fetch.
@@ -180,7 +185,7 @@ pub(crate) fn overview_kept(cache: &Path, file: &str) -> Option<Vec<u8>> {
     }
 }
 
-fn overview_from(demostf: &str, cache: &Path, file: &str) -> Result<Vec<u8>> {
+fn overview_from(demostf: Option<&str>, cache: &Path, file: &str) -> Result<Vec<u8>> {
     match overview_file(file)? {
         Overview::List => {
             let rendered = rendered_bounds(cache);
@@ -252,17 +257,21 @@ fn demostf_kept(cache: &Path, file: &str) -> Option<Vec<u8>> {
     (image.is_some() || age < DAY).then(|| std::fs::read(&path).ok())?
 }
 
-fn demostf_from(demostf: &str, cache: &Path, file: &str) -> Result<Vec<u8>> {
+/// demos.tf's `file`: the cache's, else fetched from `demostf` and kept (none: offline).
+fn demostf_from(demostf: Option<&str>, cache: &Path, file: &str) -> Result<Vec<u8>> {
     let image = overview_map(file)?;
     if let Some(kept) = demostf_kept(cache, file) {
         return Ok(kept);
     }
+    let Some(demostf) = demostf else {
+        return std::fs::read(cache.join("demostf").join(file)).map_err(|_| anyhow::anyhow!("cannot find that overview"));
+    };
     let remote = if image.is_some() { format!("images/{file}") } else { file.to_string() };
     let dir = cache.join("demostf");
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(file);
     // Only the maps demos.tf has: any other name would be a request to demos.tf every time.
-    if image.is_some_and(|map| !demostf_maps_from(demostf, cache).iter().any(|m| m == map)) {
+    if image.is_some_and(|map| !demostf_maps_from(Some(demostf), cache).iter().any(|m| m == map)) {
         bail!("cannot find that overview");
     }
     let mut body = Vec::new();
@@ -282,12 +291,12 @@ fn demostf_from(demostf: &str, cache: &Path, file: &str) -> Result<Vec<u8>> {
 }
 
 /// The maps demos.tf has an overview of, from its `boundaries.json`.
-pub(crate) fn demostf_maps(cache: &Path) -> Vec<String> {
-    demostf_maps_from(DEMOSTF, cache)
+pub(crate) fn demostf_maps(cache: &Path, offline: bool) -> Vec<String> {
+    demostf_maps_from((!offline).then_some(DEMOSTF), cache)
 }
 
 #[expect(clippy::zero_sized_map_values, reason = "only the keys are read; the values are skipped unparsed")]
-fn demostf_maps_from(demostf: &str, cache: &Path) -> Vec<String> {
+fn demostf_maps_from(demostf: Option<&str>, cache: &Path) -> Vec<String> {
     demostf_from(demostf, cache, "boundaries.json")
         .ok()
         .and_then(|b| serde_json::from_slice::<BTreeMap<String, IgnoredAny>>(&b).ok())
@@ -341,25 +350,25 @@ mod tests {
     fn only_overview_files_are_fetched() {
         let cache = TempDir::new("overview");
         for bad in ["../boundaries.json", "x.json", "a/b.webp", ".webp", "boundaries.webp.json"] {
-            assert!(overview(&cache, bad).is_err(), "{bad}");
+            assert!(overview(&cache, bad, false).is_err(), "{bad}");
         }
         // A cached image is served without asking demos.tf.
         std::fs::create_dir_all(cache.join("demostf")).unwrap();
         std::fs::write(cache.join("demostf/cp_test.webp"), b"RIFF").unwrap();
-        assert_eq!(overview(&cache, "cp_test.webp").unwrap(), b"RIFF");
+        assert_eq!(overview(&cache, "cp_test.webp", false).unwrap(), b"RIFF");
         // A map demos.tf does not list is not asked for (a fresh list is not fetched again).
         std::fs::write(cache.join("demostf/boundaries.json"), br#"{"cp_test": {}}"#).unwrap();
-        assert_eq!(demostf_maps(&cache), ["cp_test"]);
-        assert!(overview(&cache, "cp_nothere.webp").is_err());
+        assert_eq!(demostf_maps(&cache, false), ["cp_test"]);
+        assert!(overview(&cache, "cp_nothere.webp", false).is_err());
     }
 
     #[test]
     fn only_maps_being_watched_are_built_from_fastdl() {
         let cache = TempDir::new("onmap");
         // Not cached and not being watched: an error, without asking fastdl.
-        assert!(map_geometry(&cache, "cp_nothere", false).unwrap_err().to_string().contains("cannot find a match"));
+        assert!(map_geometry(&cache, "cp_nothere", MapFrom::Built).unwrap_err().to_string().contains("cannot find a match"));
         std::fs::write(geometry_path(&cache, "cp_cached"), b"{}").unwrap();
-        assert_eq!(map_geometry(&cache, "cp_cached", false).unwrap(), b"{}");
+        assert_eq!(map_geometry(&cache, "cp_cached", MapFrom::Built).unwrap(), b"{}");
     }
 
     #[test]
@@ -369,14 +378,53 @@ mod tests {
         assert!(names.iter().all(|n| is_name(n, b"_")), "{names:?}");
     }
 
+    /// Someone put it there (a download is never kept), so it is theirs to replace.
     #[test]
-    fn broken_cached_bsp_is_removed() {
+    fn a_broken_bsp_in_the_cache_is_an_error_and_stays() {
         let cache = TempDir::new("test");
         let bsp = cache.join("broken.bsp");
         std::fs::write(&bsp, b"VBSP\0\0\0\0").unwrap();
-        assert!(map_geometry(&cache, "broken", true).is_err());
-        // So the next request downloads it again instead of failing on it forever.
-        assert!(!bsp.exists());
+        assert!(map_geometry(&cache, "broken", MapFrom::Cache).is_err());
+        assert!(bsp.exists());
+    }
+
+    /// A LAN's organiser copies the event's maps from the game server into the cache.
+    #[test]
+    fn a_bsp_put_in_the_cache_is_built_from_and_kept() {
+        let Some(data) = process() else { return };
+        let cache = TempDir::new("put");
+        let bsp = cache.join("cp_put.bsp");
+        std::fs::write(&bsp, data).unwrap();
+        let (base, asked) = web_server(Vec::new());
+        for from in [MapFrom::Cache, MapFrom::Fastdl] {
+            assert!(map_geometry_from(&base, &cache, "cp_put", from).is_ok());
+            assert!(map_sight_from(&base, &cache, "cp_put", from).is_ok());
+            assert!(bsp.exists(), "kept, for what is built of it next");
+            for built in [geometry_path(&cache, "cp_put"), cache.join("cp_put.sight.v1.gz")] {
+                std::fs::remove_file(built).unwrap();
+            }
+        }
+        assert!(lock(&asked).is_empty(), "nothing was fetched");
+    }
+
+    #[test]
+    fn offline_nothing_is_fetched() {
+        let cache = TempDir::new("offline");
+        let (base, asked) = web_server(vec![("/cp_far.bsp", b"VBSP".to_vec())]);
+        let err = map_geometry_from(&base, &cache, "cp_far", MapFrom::Cache).unwrap_err().to_string();
+        assert_eq!(err, "cannot find cp_far.bsp in the cache");
+        assert!(map_sight_from(&base, &cache, "cp_far", MapFrom::Cache).is_err());
+        assert!(overview_from(None, &cache, "overviews.json").is_err() && overview_from(None, &cache, "cp_far.webp").is_err());
+        // What was fetched while online is served, however old.
+        let list = cache.join("demostf/boundaries.json");
+        std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+        std::fs::write(&list, br#"{"cp_far": {}}"#).unwrap();
+        make_old(&list);
+        std::fs::write(cache.join("demostf/cp_far.webp"), b"RIFF").unwrap();
+        assert_eq!(overview_from(None, &cache, "overviews.json").unwrap(), br#"{"cp_far": {}}"#);
+        assert_eq!(overview_from(None, &cache, "cp_far.webp").unwrap(), b"RIFF");
+        assert_eq!(demostf_maps(&cache, true), ["cp_far"]);
+        assert!(lock(&asked).is_empty());
     }
 
     fn make_old(path: &Path) {
@@ -407,20 +455,20 @@ mod tests {
         // An image without its box cannot be placed, so it is not listed or served.
         std::fs::write(cache.join("rendered/large/cp_nobox.webp"), b"new").unwrap();
 
-        let list: serde_json::Value = serde_json::from_slice(&overview(&cache, "overviews.json").unwrap()).unwrap();
+        let list: serde_json::Value = serde_json::from_slice(&overview(&cache, "overviews.json", false).unwrap()).unwrap();
         let rendered =
             serde_json::json!({"boundary_min": {"x": -100.0, "y": -50.0}, "boundary_max": {"x": 100.0, "y": 50.0}, "rendered": true});
         assert_eq!(list, serde_json::json!({"cp_both": rendered, "cp_new": rendered, "cp_old": {"old": 1}}));
-        assert_eq!(overview_kept(&cache, "overviews.json"), Some(overview(&cache, "overviews.json").unwrap()));
+        assert_eq!(overview_kept(&cache, "overviews.json"), Some(overview(&cache, "overviews.json", false).unwrap()));
         // A page with an older list still gets demos.tf's own, under their old names.
-        assert_eq!(overview(&cache, "boundaries.json").unwrap(), demostf);
+        assert_eq!(overview(&cache, "boundaries.json", false).unwrap(), demostf);
         for (file, want) in [("cp_both.large.webp", &b"new"[..]), ("cp_new.large.webp", b"new"), ("cp_both.webp", b"old")] {
-            assert_eq!(overview(&cache, file).unwrap(), want, "{file}");
+            assert_eq!(overview(&cache, file, false).unwrap(), want, "{file}");
             assert_eq!(overview_kept(&cache, file).unwrap(), want, "{file}");
         }
         for missing in ["cp_nobox.large.webp", "cp_old.large.webp", "../cp_new.large.webp", ".large.webp"] {
             assert!(overview_kept(&cache, missing).is_none(), "{missing}");
-            assert!(overview(&cache, missing).is_err(), "{missing}");
+            assert!(overview(&cache, missing, false).is_err(), "{missing}");
         }
     }
 
@@ -428,10 +476,10 @@ mod tests {
     fn rendered_overviews_are_listed_while_demostf_is_down() {
         let cache = TempDir::new("renderedalone");
         with_rendered_map(&cache, "cp_new", b"new");
-        let list = overview_from("http://127.0.0.1:1/", &cache, "overviews.json").unwrap();
+        let list = overview_from(Some("http://127.0.0.1:1/"), &cache, "overviews.json").unwrap();
         let list: BTreeMap<String, serde_json::Value> = serde_json::from_slice(&list).unwrap();
         assert_eq!(list.keys().collect::<Vec<_>>(), ["cp_new"]);
-        assert_eq!(overview_from("http://127.0.0.1:1/", &cache, "cp_new.large.webp").unwrap(), b"new");
+        assert_eq!(overview_from(Some("http://127.0.0.1:1/"), &cache, "cp_new.large.webp").unwrap(), b"new");
     }
 
     #[test]
@@ -443,10 +491,10 @@ mod tests {
             ("/images/cp_unlisted.webp", b"RIFF".to_vec()),
         ]);
         for _ in 0..2 {
-            assert_eq!(overview_from(&base, &cache, "cp_listed.webp").unwrap(), b"RIFF");
+            assert_eq!(overview_from(Some(&base), &cache, "cp_listed.webp").unwrap(), b"RIFF");
         }
         assert_eq!(*lock(&asked), ["/boundaries.json", "/images/cp_listed.webp"]);
-        assert!(overview_from(&base, &cache, "cp_unlisted.webp").is_err());
+        assert!(overview_from(Some(&base), &cache, "cp_unlisted.webp").is_err());
         assert_eq!(lock(&asked).len(), 2, "a map demos.tf does not list is not asked for");
     }
 
@@ -457,10 +505,10 @@ mod tests {
         let list = cache.join("demostf/boundaries.json");
         std::fs::create_dir_all(list.parent().unwrap()).unwrap();
         std::fs::write(&list, b"old").unwrap();
-        assert_eq!(overview_from(&base, &cache, "boundaries.json").unwrap(), b"old", "still fresh");
+        assert_eq!(overview_from(Some(&base), &cache, "boundaries.json").unwrap(), b"old", "still fresh");
         assert!(lock(&asked).is_empty());
         make_old(&list);
-        assert_eq!(overview_from(&base, &cache, "boundaries.json").unwrap(), b"new");
+        assert_eq!(overview_from(Some(&base), &cache, "boundaries.json").unwrap(), b"new");
         assert_eq!(std::fs::read(&list).unwrap(), b"new");
     }
 
@@ -468,11 +516,11 @@ mod tests {
     fn while_demos_tf_is_down_a_cached_list_is_served() {
         let cache = TempDir::new("down");
         let (base, _) = web_server(Vec::new());
-        assert!(overview_from(&base, &cache, "boundaries.json").is_err(), "and nothing is cached yet");
+        assert!(overview_from(Some(&base), &cache, "boundaries.json").is_err(), "and nothing is cached yet");
         let list = cache.join("demostf/boundaries.json");
         std::fs::write(&list, b"old").unwrap();
         make_old(&list);
-        assert_eq!(overview_from(&base, &cache, "boundaries.json").unwrap(), b"old");
+        assert_eq!(overview_from(Some(&base), &cache, "boundaries.json").unwrap(), b"old");
     }
 
     #[test]
@@ -480,7 +528,7 @@ mod tests {
         let cache = TempDir::new("big");
         let limit = usize::try_from(MAX_OVERVIEW).unwrap();
         let (base, _) = web_server(vec![("/boundaries.json", vec![b'x'; limit + 1])]);
-        let err = overview_from(&base, &cache, "boundaries.json").unwrap_err().to_string();
+        let err = overview_from(Some(&base), &cache, "boundaries.json").unwrap_err().to_string();
         assert!(err.contains("over 8 MiB"), "{err}");
         assert!(!cache.join("demostf/boundaries.json").exists());
     }
@@ -489,7 +537,7 @@ mod tests {
     fn a_map_that_cannot_be_downloaded_is_an_error_and_leaves_nothing() {
         let cache = TempDir::new("nomap");
         let (base, asked) = web_server(Vec::new());
-        assert!(map_geometry_from(&base, &cache, "cp_gone", true).is_err());
+        assert!(map_geometry_from(&base, &cache, "cp_gone", MapFrom::Fastdl).is_err());
         assert_eq!(*lock(&asked), ["/cp_gone.bsp"]);
         assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 0);
     }
@@ -499,35 +547,34 @@ mod tests {
         let cache = TempDir::new("baddownload");
         let (base, asked) = web_server(vec![("/cp_bad.bsp", b"not a bsp".to_vec())]);
         for _ in 0..2 {
-            assert!(map_geometry_from(&base, &cache, "cp_bad", true).is_err());
+            assert!(map_geometry_from(&base, &cache, "cp_bad", MapFrom::Fastdl).is_err());
         }
         assert_eq!(lock(&asked).len(), 2, "the next request fetches it again");
         assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 0);
     }
 
-    /// Downloading, building, keeping the geometry and dropping the BSP, and the gzipped copy of
-    /// it.
+    /// Downloading, building and keeping the geometry, not the BSP, and the gzipped copy of it.
     #[test]
     fn a_map_is_downloaded_and_built_once() {
         let Some(data) = process() else { return };
         let cache = TempDir::new("built");
         let (base, asked) = web_server(vec![("/cp_built.bsp", data)]);
-        let json = map_geometry_from(&base, &cache, "cp_built", true).unwrap();
+        let json = map_geometry_from(&base, &cache, "cp_built", MapFrom::Fastdl).unwrap();
         assert!(!cache.join("cp_built.bsp").exists(), "only a bump of the suffix needs it again");
         assert!(serde_json::from_slice::<serde_json::Value>(&json).unwrap()["floors"].as_array().is_some_and(|f| !f.is_empty()));
-        assert_eq!(map_geometry_from(&base, &cache, "cp_built", false).unwrap(), json, "read back, even with no match on it");
+        assert_eq!(map_geometry_from(&base, &cache, "cp_built", MapFrom::Built).unwrap(), json, "read back, even with no match on it");
         assert_eq!(lock(&asked).len(), 1);
 
-        let gz = map_geometry_gzip(&cache, "cp_built", false).unwrap();
+        let gz = map_geometry_gzip(&cache, "cp_built", MapFrom::Built).unwrap();
         let mut unzipped = Vec::new();
         flate2::read::GzDecoder::new(&gz[..]).read_to_end(&mut unzipped).unwrap();
         assert_eq!(unzipped, json);
         std::fs::remove_file(geometry_path(&cache, "cp_built")).unwrap();
-        assert_eq!(map_geometry_gzip(&cache, "cp_built", false).unwrap(), gz, "the gzipped copy is kept");
+        assert_eq!(map_geometry_gzip(&cache, "cp_built", MapFrom::Built).unwrap(), gz, "the gzipped copy is kept");
 
         // What blocks sight on it: built from the BSP fetched again, and kept.
-        assert!(map_sight_from(&base, &cache, "cp_built", false).is_err(), "not without a match on it");
-        let sight = map_sight_from(&base, &cache, "cp_built", true).unwrap();
+        assert!(map_sight_from(&base, &cache, "cp_built", MapFrom::Built).is_err(), "not without a match on it");
+        let sight = map_sight_from(&base, &cache, "cp_built", MapFrom::Fastdl).unwrap();
         assert!(!cache.join("cp_built.bsp").exists());
         let mut body = Vec::new();
         flate2::read::GzDecoder::new(&sight[..]).read_to_end(&mut body).unwrap();
@@ -536,7 +583,7 @@ mod tests {
         let voxels: u64 = said["dims"].as_array().unwrap().iter().map(|d| d.as_u64().unwrap()).product();
         assert_eq!((body.len() - head - 1) as u64, voxels.div_ceil(8), "a bit per voxel");
         assert!(body[head + 1..].iter().any(|b| *b != 0) && said["vox"].as_f64().unwrap() >= 32.0);
-        assert_eq!(map_sight_from(&base, &cache, "cp_built", false).unwrap(), sight);
+        assert_eq!(map_sight_from(&base, &cache, "cp_built", MapFrom::Built).unwrap(), sight);
         assert_eq!(lock(&asked).len(), 2);
     }
 }

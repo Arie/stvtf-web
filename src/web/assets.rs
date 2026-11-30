@@ -9,7 +9,7 @@ use rust_embed::RustEmbed;
 use super::content::{JS, JSON, WEBP};
 use super::limits::CACHE_FOR;
 use crate::app::App;
-use crate::maps::cache::{map_geometry, map_geometry_gzip, overview, overview_kept};
+use crate::maps::cache::{MapFrom, map_geometry, map_geometry_gzip, overview, overview_kept};
 use crate::sync::lock;
 
 /// The page's modules and stylesheets (top-level ones served with their `@import`s inlined).
@@ -140,7 +140,7 @@ pub(super) fn cached_overview(app: &App, file: &str) -> Response {
     let kept = overview_kept(&app.cache, file).map(Ok);
     let fetched = kept.unwrap_or_else(|| {
         let _one_at_a_time = lock(&app.overviews);
-        overview(&app.cache, file)
+        overview(&app.cache, file, app.offline)
     });
     match fetched {
         Ok(body) => {
@@ -155,10 +155,10 @@ pub(super) fn cached_overview(app: &App, file: &str) -> Response {
 /// `/map/<name>`: a map's geometry, cached, gzipped if taken; built on a miss for a live map.
 pub(super) fn map(app: &App, name: &str, gzip: bool) -> Response {
     // Only a watched map is built, so only those lock.
-    let fetch = app.on_map(name);
-    let map_lock = fetch.then(|| app.map_lock(name));
+    let from = app.map_from(name);
+    let map_lock = (from != MapFrom::Built).then(|| app.map_lock(name));
     let _one_at_a_time = map_lock.as_deref().map(lock);
-    let built = if gzip { map_geometry_gzip(&app.cache, name, fetch) } else { map_geometry(&app.cache, name, fetch) };
+    let built = if gzip { map_geometry_gzip(&app.cache, name, from) } else { map_geometry(&app.cache, name, from) };
     match built {
         Ok(body) => {
             let headers = [(header::CONTENT_TYPE, JSON), (header::VARY, "Accept-Encoding")];
@@ -170,10 +170,10 @@ pub(super) fn map(app: &App, name: &str, gzip: bool) -> Response {
 
 /// `/sight/<name>`: what blocks a camera's sight on a map, cached; built on a miss for a live map.
 pub(super) fn sight(app: &App, name: &str, gzip: bool) -> Response {
-    let fetch = app.on_map(name);
-    let map_lock = fetch.then(|| app.map_lock(name));
+    let from = app.map_from(name);
+    let map_lock = (from != MapFrom::Built).then(|| app.map_lock(name));
     let _one_at_a_time = map_lock.as_deref().map(lock);
-    let body = crate::maps::cache::map_sight(&app.cache, name, fetch).and_then(|gz| {
+    let body = crate::maps::cache::map_sight(&app.cache, name, from).and_then(|gz| {
         if gzip {
             return Ok(gz);
         }

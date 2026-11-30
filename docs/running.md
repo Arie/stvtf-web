@@ -3,7 +3,7 @@
 ```
 stvtf-web [--public] [--behind-proxy] [--max-matches 20] [--base-path /live] [--home URL] [--sessions DIR]
           [--demo MATCH.jsonl[.gz]] [--demos DIR] [--listen 127.0.0.1:8080] [--hz 20]
-          [--cache DIR] [--backpack DIR] [--no-warm] [--logs DIR]
+          [--cache DIR] [--backpack DIR] [--no-warm] [--offline] [--logs DIR]
           [--relay-ports 27100-27199 --relay-host HOST]          (rooms in TF2, see rooms.md)
           [--relay-socket SOCKET]                  (their relays in another process, see deploy.md)
 stvtf-web --relay-daemon SOCKET --relay-ports 27100-27199 --relay-host HOST   (that process)
@@ -72,6 +72,10 @@ tar -xjf world-info.tar.bz2 -C cache/rendered       # json/<map>.json
 ```
 
 Without them, maps show demos.tf's overviews.
+
+`--offline` fetches nothing: maps and overviews come only from the cache. A map that is not built
+yet is built from `<map>.bsp` in the cache, if you put it there; that file is kept. A map file
+fetched from fastdl is not.
 
 `--backpack DIR` holds the item pictures, served at `/backpack/<name>` (default `backpack`,
 `/usr/share/stvtf/backpack` in the image).
