@@ -158,6 +158,20 @@ pub(super) struct Inner {
     pub(super) trace: Option<String>,
 }
 
+impl Inner {
+    /// Nothing to send, and not done.
+    fn idle(&self) -> bool {
+        self.want.is_none()
+            && self.kept.is_none()
+            && self.notes.is_none()
+            && self.names.is_none()
+            && self.score.is_none()
+            && self.voice.is_empty()
+            && !self.light_due
+            && self.done.is_none()
+    }
+}
+
 pub(super) struct Shared {
     pub(super) remote: Arc<Remote>,
     pub(super) room: String,
@@ -195,22 +209,7 @@ impl Shared {
         let mut asked = Instant::now();
         loop {
             let (want, kept, notes, names, score, voice, light, done, trace) = {
-                let mut i = lock(&self.inner);
-                while i.want.is_none()
-                    && i.kept.is_none()
-                    && i.notes.is_none()
-                    && i.names.is_none()
-                    && i.score.is_none()
-                    && i.voice.is_empty()
-                    && !i.light_due
-                    && i.done.is_none()
-                {
-                    let left = STATUS_EVERY.saturating_sub(asked.elapsed());
-                    if left.is_zero() {
-                        break;
-                    }
-                    i = self.wake.wait_timeout(i, left).unwrap_or_else(PoisonError::into_inner).0;
-                }
+                let mut i = self.wait(asked);
                 let voice: Vec<VoiceLine> = i.voice.drain(..).collect();
                 (
                     i.want.take(),
@@ -251,6 +250,20 @@ impl Shared {
                 self.ask_status();
             }
         }
+    }
+
+    /// Waits until there is something to send, or it is time to ask the status again (last asked
+    /// at `asked`).
+    fn wait(&self, asked: Instant) -> MutexGuard<'_, Inner> {
+        let mut i = lock(&self.inner);
+        while i.idle() {
+            let left = STATUS_EVERY.saturating_sub(asked.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            i = self.wake.wait_timeout(i, left).unwrap_or_else(PoisonError::into_inner).0;
+        }
+        i
     }
 
     /// Asks the relay process how the relay is.
