@@ -122,9 +122,46 @@ test("the page shows the match: map, players, kills", async () => {
   await until(page, () => ["blue", "red"].every(t => document.getElementById(`hud-${t}`).children.length >= 6));
   await until(page, () => document.getElementById("feed").children.length > 0);
   assert.ok((await colours(page)) > 20, "the map is drawn");
+  await page.mouse.move(300, 300);
   await page.keyboard.down("Tab");
   await until(page, () => !document.getElementById("board").hidden);
   assert.match(await page.textContent("#board"), /Player \d+/, "the scoreboard lists the players");
+  assert.equal(await page.evaluate(() => document.activeElement?.tagName), "BODY", "the focus stays");
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test("Tab moves focus for a viewer using the keyboard", async () => {
+  const { page, errors } = await open();
+  await page.goto(base);
+  await until(page, () => document.getElementById("feed").children.length > 0);
+  const focused = () => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
+  await page.keyboard.press("Tab");
+  const first = await focused();
+  assert.notEqual(first, "BODY", "the first Tab focuses a control");
+  assert.ok(await page.$eval("#board", el => el.hidden), "and shows no scoreboard");
+  // The pointer moving over the page does not take Tab from someone tabbing through it.
+  await page.mouse.move(300, 300);
+  await page.keyboard.press("Tab");
+  assert.notEqual(await focused(), first, "the second Tab moves on");
+  await page.keyboard.press("Shift+Tab");
+  assert.equal(await focused(), first, "Shift and Tab moves back");
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test("Tab goes into <stv-map> and out of it again", async () => {
+  const { page, errors } = await open();
+  const focused = () => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
+  await page.setContent(`<button id="before">before</button>
+    <script type="module" src="${root}embed/v1/stv-map.js"></script>
+    <stv-map src="${base}" side="0" style="width: 960px"></stv-map><button id="after">after</button>`);
+  await until(page, () => document.querySelector("stv-map")?.shadowRoot?.getElementById("c"));
+  await page.focus("#before");
+  await page.keyboard.press("Tab");
+  assert.equal(await focused(), "STV-MAP");
+  for (let i = 0; i < 40 && (await focused()) === "STV-MAP"; i++) await page.keyboard.press("Tab");
+  assert.equal(await focused(), "after", "Tab leaves the map");
   assert.deepEqual(errors, []);
   await page.close();
 });

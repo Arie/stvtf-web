@@ -155,12 +155,16 @@ blue spawns left (`rotate` changes that).
 
 | key             |                                               |
 | --------------- | --------------------------------------------- |
+| `Tab`           | hold: TF2's scoreboard (see below)            |
 | `h` / `s` / `e` | player HUD / scoreboard / events and chat     |
 | `g`             | overview or geometry (also the corner switch) |
 | `o`             | broadcast overlay and back                    |
 | `k`             | overkill layer settings (gear button)         |
 | `x` / `j` / `l` | all layers / jump trails / loadouts           |
 | `?`             | this list                                     |
+
+Tab moves focus instead, as on any page, for someone using the keyboard: until the pointer moves
+over the viewer, and on a control reached by key. Shift and Tab always does.
 
 Choices are kept per browser. All layers are on by default (the overlay shows capture areas only).
 Layers that need detail lines make the page ask for `?detail=1`.
