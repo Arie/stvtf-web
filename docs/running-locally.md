@@ -127,6 +127,30 @@ STVTF_ADMIN_KEY='a long secret' ./target/release/stvtf-web --listen 0.0.0.0:8080
 
 Enter the key on the front page. Everyone else can still watch and open rooms.
 
+### Team voice
+
+Teams' voice from a Mumble server at the LAN can be put on their match. Discord needs internet.
+
+- Start the site with a key for the voice bot, and let it take a Mumble server on the LAN:
+
+  ```sh
+  STVTF_VOICE_KEY='another long secret' STVTF_MUMBLE_ANYWHERE=1 ./target/release/stvtf-web …
+  ```
+
+- Run the [voice bot](https://github.com/Arie/stvtf-voice-bot) with the same two settings; its
+  README says how, under "At a LAN".
+- Browsers only play voice on a page served over https. Put an https proxy in front of the site,
+  on the same machine. With [Caddy](https://caddyserver.com/):
+
+  ```sh
+  sudo caddy reverse-proxy --from 192.168.1.10 --to 127.0.0.1:8080 --internal-certs
+  ```
+
+  Start the site with `--listen 127.0.0.1:8080 --behind-proxy`, and send people to
+  `https://192.168.1.10/`. Their browser warns about the certificate the first time; they can
+  go on past it. The bot, on that machine too, then reaches the site at `http://127.0.0.1:8080`.
+- TF2 clients in a room hear the voice without the proxy.
+
 ### Limits
 
 - A room takes 24 TF2 clients. For a bigger audience in TF2, open more rooms, or send people to
