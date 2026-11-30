@@ -18,28 +18,88 @@ const DRAG_PX = 4,
   PICK_PX = 18,
   // How much one wheel step (deltaY 100) zooms: e^(-0.15).
   WHEEL_ZOOM = 0.0015;
+// Fingers closer together than this, in pixels, do not zoom: the ratio of so small a gap jumps about.
+const MIN_PINCH_PX = 10;
+/** @typedef {{ x: number; y: number }} Point */
+/** @type {Map<number, Point>} What is pressed on the map (the mouse, or fingers), each where it is. */
+const pressed = new Map();
 /** @type {{ x: number; y: number; cx: number; cy: number; moved: boolean } | null} */
 let drag = null;
-canvas.addEventListener("mousedown", e => {
-  if (!state.locked) drag = { x: e.clientX, y: e.clientY, cx: state.view.cx, cy: state.view.cy, moved: false };
+/** A drag of the view from where it is now. @param {Point} at @param {boolean} moved */
+const dragFrom = (at, moved) => ({ x: at.x, y: at.y, cx: state.view.cx, cy: state.view.cy, moved });
+// The middle of the first two fingers, and how far apart they are.
+function pinch() {
+  const [a, b] = [...pressed.values()];
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, gap: Math.hypot(a.x - b.x, a.y - b.y) };
+}
+// One press drags the view, or is a click if it hardly moves; two fingers pinch it.
+canvas.addEventListener("pointerdown", e => {
+  if (state.locked) return;
+  // A first press starts afresh: a press whose end never came must not make this one a pinch.
+  if (e.isPrimary) pressed.clear();
+  pressed.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  drag = pressed.size === 1 ? dragFrom(e, false) : null;
+  if (pressed.size === 2) byHand();
 });
-window.addEventListener("mouseup", e => {
-  if (drag && !drag.moved) followAt(e.clientX, e.clientY);
-  drag = null;
-});
-window.addEventListener("mousemove", e => {
+for (const type of ["pointerup", "pointercancel"])
+  window.addEventListener(type, e => {
+    const { clientX, clientY, pointerId } = /** @type {PointerEvent} */ (e);
+    if (!pressed.delete(pointerId)) return;
+    if (drag && !drag.moved && type === "pointerup") followAt(clientX, clientY);
+    // The finger left of a pinch drags on.
+    const [left] = pressed.values();
+    drag = left ? dragFrom(left, true) : null;
+  });
+window.addEventListener("pointermove", e => {
+  const at = pressed.get(e.pointerId);
+  if (!at) return;
+  const was = pressed.size > 1 ? pinch() : null;
+  [at.x, at.y] = [e.clientX, e.clientY];
+  if (was) return pinched(was, pinch());
   if (!drag) return;
-  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < DRAG_PX) return;
+  if (!drag.moved && Math.hypot(at.x - drag.x, at.y - drag.y) < DRAG_PX) return;
   if (!drag.moved) {
     drag.moved = true;
-    setFollow(null);
-    setAutoZoom(false);
+    byHand();
   }
-  const [dx, dy] = screenOffset(e.clientX - drag.x, e.clientY - drag.y, state.view.scale);
+  const [dx, dy] = screenOffset(at.x - drag.x, at.y - drag.y, state.view.scale);
   state.view.cx = drag.cx - dx;
   state.view.cy = drag.cy - dy;
   state.handMoved = performance.now();
 });
+// The viewer takes the view: it follows no player and no longer zooms by itself.
+function byHand() {
+  setFollow(null);
+  setAutoZoom(false);
+}
+// Two fingers moved: the view goes along with their middle, and zooms as they part or close.
+/** @param {ReturnType<typeof pinch>} was @param {ReturnType<typeof pinch>} is */
+function pinched(was, is) {
+  const [dx, dy] = screenOffset(is.x - was.x, is.y - was.y, state.view.scale);
+  state.view.cx -= dx;
+  state.view.cy -= dy;
+  state.handMoved = performance.now();
+  if (Math.min(was.gap, is.gap) >= MIN_PINCH_PX) zoomAt(is.x, is.y, is.gap / was.gap);
+}
+// Zooms the view by `factor`, the world point under x, y (in the window) staying under it.
+/** @param {number} x @param {number} y @param {number} factor */
+function zoomAt(x, y, factor) {
+  const r = canvas.getBoundingClientRect(),
+    v = state.view;
+  const mx = x - r.left - r.width / 2,
+    my = y - r.top - r.height / 2;
+  const [ax, ay] = screenOffset(mx, my, v.scale),
+    wx = v.cx + ax,
+    wy = v.cy + ay;
+  v.scale *= factor;
+  state.handMoved = performance.now();
+  const [bx, by] = screenOffset(mx, my, v.scale);
+  v.cx = wx - bx;
+  v.cy = wy - by;
+  // No further out than the whole map, framed as at the start.
+  const full = state.full;
+  if (full && v.scale <= full.scale) Object.assign(v, { scale: full.scale, ...viewCentre(full, full.scale) });
+}
 // Turns a display class (nohud, noscore) on the viewer's element on or off, and saves the choice.
 /** @param {string} cls */
 function toggle(cls) {
@@ -238,22 +298,7 @@ canvas.addEventListener(
     e.preventDefault();
     if (state.locked) return;
     setAutoZoom(false);
-    const r = canvas.getBoundingClientRect(),
-      v = state.view;
-    const mx = e.clientX - r.left - r.width / 2,
-      my = e.clientY - r.top - r.height / 2;
-    // The world point under the cursor stays under it.
-    const [ax, ay] = screenOffset(mx, my, v.scale),
-      wx = v.cx + ax,
-      wy = v.cy + ay;
-    v.scale *= Math.exp(-e.deltaY * WHEEL_ZOOM);
-    state.handMoved = performance.now();
-    const [bx, by] = screenOffset(mx, my, v.scale);
-    v.cx = wx - bx;
-    v.cy = wy - by;
-    // No further out than the whole map, framed as at the start.
-    const full = state.full;
-    if (full && v.scale <= full.scale) Object.assign(v, { scale: full.scale, ...viewCentre(full, full.scale) });
+    zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * WHEEL_ZOOM));
   },
   { passive: false },
 );

@@ -148,6 +148,66 @@ test("a page that is not drawn, as in a hidden tab, still handles its events", a
   await page.close();
 });
 
+test("a finger drags the map, two pinch it, and a tap follows a player", async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, hasTouch: true });
+  /** @type {string[]} */
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.stack ?? e.message));
+  await page.addInitScript(viewState);
+  await page.goto(base);
+  await until(page, () => window.viewState?.framed && window.viewState.lastPlayers.length >= 12);
+  const cdp = await page.context().newCDPSession(page);
+  /** @param {string} type @param {number[][]} at */
+  const touch = (type, ...at) =>
+    cdp.send("Input.dispatchTouchEvent", {
+      type: /** @type {"touchStart"} */ (type),
+      touchPoints: at.map(([x, y], id) => ({ x, y, id })),
+    });
+  // The view, and the world point at the middle of the pinch below.
+  const view = () =>
+    page.evaluate(async () => {
+      const main = /** @type {HTMLScriptElement} */ ([...document.scripts].find(s => s.src.includes("main.js")));
+      const { worldAt } = await import(main.src.replace("main.js", "room/tools.js"));
+      const v = window.viewState.view;
+      return { cx: v.cx, cy: v.cy, scale: v.scale, at: worldAt({ clientX: 550, clientY: 300 }) };
+    });
+  await touch("touchStart", [400, 300]);
+  for (let i = 1; i <= 10; i++) await touch("touchMove", [400 + i * 10, 300 + i * 5]);
+  const dragged = await view();
+  await touch("touchMove", [600, 400]);
+  await touch("touchEnd");
+  const held = await view();
+  assert.notDeepEqual([held.cx, held.cy], [dragged.cx, dragged.cy], "a finger drags the map");
+  assert.equal(held.scale, dragged.scale);
+  assert.equal(await page.$eval("#autozoom", el => el.hidden), false, "and takes the view from auto zoom");
+  await touch("touchStart", [500, 300], [600, 300]);
+  for (let i = 1; i <= 10; i++) await touch("touchMove", [500 - i * 10, 300], [600 + i * 10, 300]);
+  await touch("touchEnd");
+  const wide = await view();
+  assert.ok(Math.abs(wide.scale / held.scale - 3) < 0.01, `fingers three times as far apart: ${wide.scale}`);
+  assert.ok(Math.hypot(wide.at[0] - held.at[0], wide.at[1] - held.at[1]) <= 2, "about their middle");
+  // A tap on a player follows them, once: the mouse events a browser adds to a tap do not undo it.
+  const [x, y] = await page.evaluate(async () => {
+    const main = /** @type {HTMLScriptElement} */ ([...document.scripts].find(s => s.src.includes("main.js")));
+    const { toScreen } = await import(main.src.replace("main.js", "map/view.js"));
+    const r = /** @type {HTMLElement} */ (document.getElementById("c")).getBoundingClientRect();
+    // One whose dot is on the map and clear of the HUD.
+    for (const p of window.viewState.lastPlayers) {
+      const [sx, sy] = toScreen(p.pos[0], p.pos[1]);
+      const at = [r.left + sx, r.top + sy];
+      if (p.alive && document.elementFromPoint(at[0], at[1])?.id === "c") return at;
+    }
+    return [0, 0];
+  });
+  assert.ok(x && y, "a player is on the map");
+  await touch("touchStart", [x, y]);
+  await touch("touchEnd");
+  await page.waitForTimeout(500);
+  assert.equal(await page.$eval("#follow", el => el.hidden), false);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test("Tab moves focus for a viewer using the keyboard", async () => {
   const { page, errors } = await open();
   await page.goto(base);

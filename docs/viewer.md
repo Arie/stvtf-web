@@ -147,7 +147,8 @@ application has it).
 ## Camera
 
 Keeps every living player in view, tightly: quick when one leaves the view, gentle for a fresh
-spawn, both teams before a round. Dragging or scrolling takes over; "Auto zoom" hands it back.
+spawn, both teams before a round. Dragging or scrolling takes over (on a touch screen a finger
+drags and two pinch); "Auto zoom" hands it back.
 Click a player or their card to follow; drag, Esc or click again to stop. The map is turned so
 blue spawns left (`rotate` changes that).
 
