@@ -293,6 +293,17 @@ fn a_page_that_falls_behind_is_dropped_and_others_keep_going() {
 }
 
 #[test]
+fn a_recorder_that_falls_behind_is_not_dropped() {
+    let hub = SharedHub::default();
+    let recorder = subscribe_all(&hub);
+    for tick in 1..=PAGE_QUEUE as u32 + 10 {
+        publish(&hub, &snapshot(tick, None, Vec::new()));
+    }
+    assert_eq!(hub.lock().unwrap().clients.len(), 1);
+    assert_eq!(recorder.try_iter().count(), PAGE_QUEUE + 10, "every line, once it is at them");
+}
+
+#[test]
 fn a_page_that_left_is_forgotten() {
     let hub = SharedHub::default();
     drop(subscribe(&hub, false));

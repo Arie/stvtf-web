@@ -400,6 +400,7 @@ impl Pump {
         while s.is_live() && !s.stop.load(Ordering::Relaxed) {
             let line = lines.recv_timeout(RECORD_POLL);
             if matches!(line, Err(std::sync::mpsc::RecvTimeoutError::Disconnected)) {
+                fault!("match {}'s recorder was dropped: nothing more of it is recorded", s.id);
                 break;
             }
             self.hand_over(s, recording);

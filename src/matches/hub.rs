@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -216,7 +216,7 @@ pub(crate) fn default_tick_interval() -> f64 {
 
 /// A page's queue of lines.
 struct Client {
-    tx: SyncSender<Arc<str>>,
+    tx: Queue,
     /// Whether the page asked for detail lines.
     detail: bool,
     /// Whether it asked for the players' voice.
@@ -236,6 +236,24 @@ const HISTORY: usize = 1000;
 
 /// Lines queued for a page; one that falls this far behind is dropped and reconnects.
 const PAGE_QUEUE: usize = 4096;
+
+/// A queue of lines: a page's has room for [`PAGE_QUEUE`]. A recorder's has no end: a recorder
+/// dropped would record no more of its match, so one that waits for its disk has every line once
+/// it is at them.
+enum Queue {
+    Page(SyncSender<Arc<str>>),
+    Recorder(Sender<Arc<str>>),
+}
+
+impl Queue {
+    /// Queues `line`. False once a page is full, or nobody reads the queue any more.
+    fn send(&self, line: Arc<str>) -> bool {
+        match self {
+            Queue::Page(tx) => tx.try_send(line).is_ok(),
+            Queue::Recorder(tx) => tx.send(line).is_ok(),
+        }
+    }
+}
 
 /// Where a line goes besides every page: into the latest state, the feed history, or (for the
 /// high-volume detail lines) only to pages that ask for them.
@@ -456,12 +474,12 @@ pub(crate) fn publish(hub: &SharedHub, line: &Line) {
     }
     // A browser that cannot keep up is dropped; it reconnects and resyncs from the latest state.
     let (detail, voice, kept) = (route == Route::Detail, route == Route::Voice, route == Route::Kept);
-    h.clients.retain(|c| (detail && !c.detail) || (voice && !c.voice) || (kept && !c.kept) || c.tx.try_send(json.clone()).is_ok());
+    h.clients.retain(|c| (detail && !c.detail) || (voice && !c.voice) || (kept && !c.kept) || c.tx.send(json.clone()));
     // Pages without voice get a `talking` line.
     if let Line::Voice(v) = line
         && let Some(talking) = h.talking(v)
     {
-        h.clients.retain(|c| c.voice || c.kept || c.tx.try_send(talking.clone()).is_ok());
+        h.clients.retain(|c| c.voice || c.kept || c.tx.send(talking.clone()));
     }
 }
 
@@ -501,10 +519,16 @@ pub(crate) fn subscribe_all(hub: &SharedHub) -> Receiver<Arc<str>> {
 }
 
 fn join(hub: &SharedHub, detail: bool, voice: bool, kept: bool) -> Receiver<Arc<str>> {
-    let (tx, rx) = sync_channel(PAGE_QUEUE);
+    let (tx, rx) = if kept {
+        let (tx, rx) = channel();
+        (Queue::Recorder(tx), rx)
+    } else {
+        let (tx, rx) = sync_channel(PAGE_QUEUE);
+        (Queue::Page(tx), rx)
+    };
     let mut h = lock(hub);
     for line in join_lines(&h) {
-        let _ = tx.try_send(line);
+        tx.send(line);
     }
     h.clients.push(Client { tx, detail, voice, kept });
     rx
@@ -532,14 +556,14 @@ pub(crate) fn restore(hub: &SharedHub, mut from: Hub) {
     *h = from;
     let mut lines = join_lines(&h);
     lines.insert(0, r#"{"type":"seek"}"#.into());
-    h.clients.retain(|c| lines.iter().all(|l| c.tx.try_send(l.clone()).is_ok()));
+    h.clients.retain(|c| lines.iter().all(|l| c.tx.send(l.clone())));
 }
 
 /// A line to every page now; joiners get `kept` as the room's `kind` line instead.
 pub(crate) fn send_keeping(hub: &SharedHub, json: &Arc<str>, kind: &'static str, kept: Arc<str>) {
     let mut h = lock(hub);
     h.room.insert(kind, kept);
-    h.clients.retain(|c| c.tx.try_send(json.clone()).is_ok());
+    h.clients.retain(|c| c.tx.send(json.clone()));
 }
 
 /// A room's line of type `kind`, to every page now and (the latest of each kind) on join.
