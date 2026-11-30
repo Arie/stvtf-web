@@ -66,7 +66,7 @@ struct Cli {
     /// The site matches start from (`/start?t=` links, sign-in).
     #[arg(long, value_name = "URL")]
     home: Option<String>,
-    /// Watch any server: a connect string pasted on the page.
+    /// Refuse servers at private and internal addresses.
     #[arg(long)]
     public: bool,
     /// Leave building the most played maps to their first viewers.
