@@ -48,3 +48,18 @@ test("Live pressed while one's own playback starts stays at live", async () => {
   await again;
   assert.equal(own.active(), true);
 });
+
+test("seeks waiting on a start Live set aside start one playback between them", async () => {
+  const { own, streams, answers } = page();
+  const first = own.send({ seek: 1000 });
+  own.back();
+  const later = [own.send({ seek: 2000 }), own.send({ seek: 3000 }), own.send({ seek: 4000 })];
+  answers[0]();
+  await first;
+  await new Promise(r => setTimeout(r, 20));
+  for (const answer of answers.slice(1)) answer();
+  await Promise.all(later);
+  assert.equal(answers.length, 2, "one rewind for the seek Live set aside, one for those after");
+  assert.equal(own.active(), true);
+  assert.equal(streams.filter(s => s === "/r/own/events").length, 1);
+});

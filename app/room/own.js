@@ -17,7 +17,8 @@ export function ownPlayback(bar, toShared) {
   let backs = 0;
   /** @param {import("./playbar.js").Control} c */
   const send = async c => {
-    if (starting) await starting;
+    // Again after each wait: a start that was not taken up leaves no page.
+    while (starting) await starting;
     if (page) return post("control", c, page);
     const now = bar.state();
     const body = { at: c.seek ?? Math.round(bar.at()), speed: c.speed ?? now.speed, paused: c.paused ?? now.paused };
