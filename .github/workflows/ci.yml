@@ -23,7 +23,7 @@ env:
   RUSTDOCFLAGS: -D warnings
   # The stvtf commit Cargo.lock was made against: the builds are --locked, so another commit's
   # dependencies would fail them. Bumped with Cargo.lock (docs/development.md, Checks).
-  STVTF_REV: dc2423f019d6848dadaced84ad2f6d139f500d62
+  STVTF_REV: 31e3cd530acfcb428540ecfe5bbf036acc366d2c
 
 # Each job runs its checks through script/test, which runs them all locally.
 # Cargo.toml depends on stvtf as `../stvtf`, so both repositories are checked out
