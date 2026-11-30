@@ -4,7 +4,8 @@
 # play on after a pause of some seconds. Deploys of stv.tf itself (bin/deploy) leave the relays
 # be. The first time on a host, it boots them. After a change to their settings in config/ it
 # restarts them the Kamal way, which takes some seconds longer (a changed secret it cannot see:
-# `kamal accessory reboot relay -d REGION` then).
+# `kamal accessory reboot relay -d REGION` then). When the new relays cannot be started, the
+# running ones are left and it fails.
 #
 # A region is left alone when its relays run that version's code already, or when they are of a
 # version that cannot hand clients over (its TF2 clients would drop, and need `retry`): --now
@@ -94,23 +95,36 @@ for d in "${regions[@]}"; do
     status=1
     continue
   fi
+  # The image is on the host before anything stops: the pause is only the restart, and no relay
+  # stops for an image that is not there.
+  image=ghcr.io/arie/stvtf:$version
+  if ! kamal server exec -d "$d" -q "docker image inspect $image >/dev/null 2>&1 || docker pull -q $image" >/dev/null; then
+    echo "$d: $image is not on the host and cannot be pulled, relays left" >&2
+    status=1
+    continue
+  fi
   echo "$d: restarting relays ($tag), ${clients:-an unknown number of} TF2 clients in"
-  # Pull the image before the relays stop, so the pause is only the restart.
-  kamal server exec -d "$d" -q "docker pull -q ghcr.io/arie/stvtf:$version" >/dev/null || true
-  # bin/relay-swap on the host copies the running container; Kamal's reboot if its settings
-  # changed, or if that fails.
+  # bin/relay-swap on the host copies the running container; Kamal's reboot, which stops it
+  # first, if its settings changed or relay-swap says it cannot copy it. After any other failure
+  # the relays are left: a new one that does not start would not start for Kamal either.
   have=$(made_with "$d")
-  swap="echo $(base64 -w0 bin/relay-swap) | base64 -d | bash -s -- stvtf-relay ghcr.io/arie/stvtf:$version"
+  swap="echo $(base64 -w0 bin/relay-swap) | base64 -d | bash -s -- stvtf-relay $image"
   if [[ $have != "$want" ]]; then
     # Without a mark nobody knows what the container was made with: a copy could keep old settings.
     if [[ -n $have ]]; then why="changed"; else why="may not be the container's"; fi
     echo "$d: the relay's settings in config/ $why: restarting the Kamal way"
     kamal accessory reboot relay -d "$d" && made_with "$d" "$want" || status=1
-  elif kamal server exec -d "$d" -q "$swap"; then
-    :
-  else
+  elif said=$(kamal server exec -d "$d" -q "$swap" 2>&1); then
+    echo "$said"
+  # Kamal's error holds the command, in base64, and what it wrote.
+  elif grep -q 'relay-swap: cannot copy' <<<"$said"; then
+    grep 'relay-swap: ' <<<"$said" >&2
     echo "$d: restarting the Kamal way" >&2
     kamal accessory reboot relay -d "$d" && made_with "$d" "$want" || status=1
+  else
+    echo "$said" >&2
+    echo "$d: relays not restarted" >&2
+    status=1
   fi
 done
 exit $status

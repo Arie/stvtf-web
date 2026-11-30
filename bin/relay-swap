@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Restarts container NAME at IMAGE with its settings, on the host it runs on (bin/relays sends
 # it). With host networking and an image whose relays stand by, the new one starts first.
-# Fails with NAME still running when it cannot copy it.
+# Fails with NAME still running when it cannot copy it ("cannot copy", which bin/relays looks
+# for) or the new one does not start.
 #
 # Usage: relay-swap NAME IMAGE [--check]    (--check: only make the new one and compare)
 set -euo pipefail
@@ -32,6 +33,8 @@ refuse() {
   echo "relay-swap: $1: nothing stopped" >&2
   exit 1
 }
+# bin/relays restarts the Kamal way after these words, and after no other failure.
+cannot_copy() { refuse "cannot copy $old: $1"; }
 
 # What a run that did not finish left: a new one that took over, or one still standing by.
 if docker inspect "$new" >/dev/null 2>&1; then
@@ -45,8 +48,8 @@ fi
 
 was=$(field '{{.Config.Image}}')
 # An environment file holds one value a line.
-[[ $(environment "$old" | wc -l) == "$(field '{{len .Config.Env}}')" ]] || refuse "a value in $old's environment spans lines"
-environment "$old" | grep -v '=' >/dev/null && refuse "$old's environment has a name without a value"
+[[ $(environment "$old" | wc -l) == "$(field '{{len .Config.Env}}')" ]] || cannot_copy "a value in its environment spans lines"
+environment "$old" | grep -v '=' >/dev/null && cannot_copy "its environment has a name without a value"
 
 # Its environment, naming the new version where it named the old. In a file, as Kamal passes it:
 # it holds secrets.
@@ -85,12 +88,12 @@ done < <(lines .Config.Cmd)
 docker create "${args[@]}" "$image" "${cmd[@]}" >/dev/null
 if [[ $(settings "$old") != "$(settings "$new")" ]]; then
   diff <(settings "$old" | tr ',' '\n') <(settings "$new" | tr ',' '\n') >&2 || true
-  refuse "the new container's settings differ from $old's"
+  cannot_copy "the new container's settings differ"
 fi
 # Names only: the values are secrets.
 if [[ $(sort "$env") != "$(own environment "$new" | sort)" ]]; then
   diff <(sort "$env" | cut -d= -f1) <(own environment "$new" | sort | cut -d= -f1) >&2 || true
-  refuse "the new container's environment differs from $old's"
+  cannot_copy "the new container's environment differs"
 fi
 if [[ ${3:-} == --check ]]; then
   docker rm -f "$new" >/dev/null
