@@ -229,16 +229,30 @@ pub(crate) fn build(dir: &Path, id: &str, file: &str, who: WhoNow) -> Result<Bui
         let at = slots.partition_point(|(t, _)| *t <= tick).checked_sub(1)?;
         slots[at].1.iter().find(|(a, _)| *a == account).map(|(_, slot)| *slot)
     };
+    let player_of = |s: &Spoken| match &s.by {
+        By::Player { slot, account } => Some((*slot, *account)),
+        By::Voice { who: voice, .. } => {
+            whom.get(voice.as_str()).copied().flatten().and_then(|account| Some((slot_at(s.tick, account)?, account)))
+        }
+    };
+    let (voices, nobodys) = split(said, player_of, first);
+    let src = std::io::BufReader::new(File::open(&path)?);
+    let demo = stvtf::demo::with_voice(src, &voices, std::io::Cursor::new(Vec::new()))?.into_inner();
+    Ok(Built { name: format!("{map}-comms-{file}.dem"), demo, nobodys })
+}
+
+/// What was `said`, split: the players' voice to write into the demo (each record's slot and
+/// account by `player_of`, its tick from the demo's `first`), and lines of those who are no
+/// player's still.
+fn split(
+    said: Vec<Spoken>,
+    player_of: impl Fn(&Spoken) -> Option<(u8, u32)>,
+    first: i64,
+) -> (Vec<stvtf::demo::Voiced>, Vec<stvtf::output::Voice>) {
     let b64 = base64::engine::general_purpose::STANDARD;
     let (mut voices, mut nobodys) = (Vec::new(), Vec::new());
     for s in said {
-        let player = match &s.by {
-            By::Player { slot, account } => Some((*slot, *account)),
-            By::Voice { who: voice, .. } => {
-                whom.get(voice.as_str()).copied().flatten().and_then(|account| Some((slot_at(s.tick, account)?, account)))
-            }
-        };
-        match (player, s.by) {
+        match (player_of(&s), s.by) {
             (Some((slot, account)), _) => voices.push(stvtf::demo::Voiced {
                 tick: i32::try_from(i64::from(s.tick) - first).unwrap_or(0),
                 slot,
@@ -260,7 +274,5 @@ pub(crate) fn build(dir: &Path, id: &str, file: &str, who: WhoNow) -> Result<Bui
             (None, By::Player { .. }) => {}
         }
     }
-    let src = std::io::BufReader::new(File::open(&path)?);
-    let demo = stvtf::demo::with_voice(src, &voices, std::io::Cursor::new(Vec::new()))?.into_inner();
-    Ok(Built { name: format!("{map}-comms-{file}.dem"), demo, nobodys })
+    (voices, nobodys)
 }
