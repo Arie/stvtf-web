@@ -41,7 +41,13 @@ pub(in crate::web) struct VoicePost {
     /// How long ago it was said, in seconds: a post that waited (the server away, a slow post).
     #[serde(default)]
     late: f64,
+    /// What the bot numbers the post with: sent again, it has the same.
+    #[serde(default)]
+    id: Option<String>,
 }
+
+/// The longest a post's id is.
+const MAX_ID: usize = 40;
 
 /// Whether `given` is the key, compared without stopping at the first difference.
 pub(in crate::web) fn is_key(key: &str, given: Option<&str>) -> bool {
@@ -78,8 +84,16 @@ pub(in crate::web) fn post_voice(app: &App, m: &Arc<Session>, bearer: Option<&st
         (None, Some(voice_id)) => is_voice_id(voice_id),
         (None, None) => false,
     };
-    if !sound || !known || said.delay.is_some_and(|d| !(0.0..=MAX_DELAY).contains(&d)) || said.late < 0.0 {
+    let numbered = said
+        .id
+        .as_ref()
+        .is_none_or(|id| !id.is_empty() && id.len() <= MAX_ID && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    if !sound || !known || !numbered || said.delay.is_some_and(|d| !(0.0..=MAX_DELAY).contains(&d)) || said.late < 0.0 {
         return (StatusCode::BAD_REQUEST, "not voice").into_response();
+    }
+    // Sent again (its answer was long in coming): taken once.
+    if said.id.as_ref().is_some_and(|id| !m.comms.posted.first(id)) {
+        return (StatusCode::OK, "taken before").into_response();
     }
     let who = Speaker {
         steamid: said.steamid,
@@ -87,7 +101,11 @@ pub(in crate::web) fn post_voice(app: &App, m: &Arc<Session>, bearer: Option<&st
         name: said.name.map(|n| n.chars().filter(|c| !c.is_control()).take(MAX_NAME).collect()),
         channel: said.channel.filter(|c| is_voice_id(c)),
     };
-    match m.take_in_voice(&who, said.frames, said.delay, said.late) {
+    let took = m.take_in_voice(&who, said.frames, said.delay, said.late);
+    if let Some(id) = said.id.filter(|_| !matches!(took, Some(Took::Held { .. } | Took::PauseTalk | Took::Live))) {
+        m.comms.posted.forget(&id);
+    }
+    match took {
         None => (StatusCode::NOT_FOUND, "not a live match").into_response(),
         Some(Took::Held { due }) => format!("held until tick {due}").into_response(),
         Some(Took::PauseTalk) => (StatusCode::OK, "pause talk").into_response(),

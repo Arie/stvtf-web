@@ -51,6 +51,29 @@ fn voice_posted_to_a_live_match_is_held_to_its_tick() {
 }
 
 #[test]
+fn a_post_sent_again_with_the_id_it_had_is_taken_once() {
+    let (app, id) = voice_app();
+    let Matches::Many(sessions) = &app.matches else { panic!() };
+    let m = sessions.get(&id).unwrap();
+    let post = |more: &str| post_voice(&app, &id, Some("k"), &format!(r#"{{"steamid":"[U:1:5]","frames":["aA=="]{more}}}"#));
+    let first = r#","id":"0123456789abcdef-1""#;
+    assert!(post(first).starts_with("HTTP/1.1 409"), "no stream yet");
+    publish(&m.hub, &crate::matches::hub::tests::snapshot(1000, None, Vec::new()));
+    let held = post(first);
+    assert!(held.ends_with("held until tick 7000"), "refused before, it is taken now: {held}");
+    let again = post(first);
+    assert!(again.starts_with("HTTP/1.1 200") && again.ends_with("taken before"), "{again}");
+    assert!(post(r#","id":"0123456789abcdef-2""#).contains("held until"), "the next one");
+    assert!(post("").contains("held until") && post("").contains("held until"), "without an id, as it was");
+    assert!(post(r#","id":"<script>""#).starts_with("HTTP/1.1 400"));
+    // Only so many are remembered: the first is long ago by then.
+    for n in 3..600 {
+        m.comms.posted.first(&format!("0123456789abcdef-{n}"));
+    }
+    assert!(!m.comms.posted.first("0123456789abcdef-599") && m.comms.posted.first("0123456789abcdef-1"));
+}
+
+#[test]
 fn a_post_that_waited_is_held_to_the_tick_of_when_it_was_said() {
     let (app, id) = voice_app();
     let Matches::Many(sessions) = &app.matches else { panic!() };

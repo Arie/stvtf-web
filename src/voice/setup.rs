@@ -1,6 +1,6 @@
 //! How voice is set up for a match: its channels, the bot going to them, and its comms.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
@@ -58,12 +58,47 @@ pub(crate) struct DiscordGoing {
     pub(crate) at: Instant,
 }
 
+/// The most posts of voice remembered by their ids.
+const MAX_POSTED: usize = 512;
+
+/// The ids of the latest posts of voice taken: the bot sends one again, with the id it had, when
+/// its answer was long in coming.
+#[derive(Default)]
+pub(crate) struct Posted(Mutex<(HashSet<String>, VecDeque<String>)>);
+
+impl Posted {
+    /// Whether post `id` comes for the first time; it is remembered from now on.
+    pub(crate) fn first(&self, id: &str) -> bool {
+        let mut posted = crate::sync::lock(&self.0);
+        if !posted.0.insert(id.to_string()) {
+            return false;
+        }
+        posted.1.push_back(id.to_string());
+        if posted.1.len() > MAX_POSTED
+            && let Some(oldest) = posted.1.pop_front()
+        {
+            posted.0.remove(&oldest);
+        }
+        true
+    }
+
+    /// Post `id` was not taken after all: sent again, it is.
+    pub(crate) fn forget(&self, id: &str) {
+        let mut posted = crate::sync::lock(&self.0);
+        if posted.0.remove(id) {
+            posted.1.retain(|p| p != id);
+        }
+    }
+}
+
 /// A match's team voice comms.
 #[derive(Default)]
 pub(crate) struct MatchComms {
     /// Voice from outside the match (a team's Discord, Mumble), and whether a thread tends it.
     pub(crate) feed: VoiceFeed,
     pub(crate) tended: AtomicBool,
+    /// The posts of voice taken lately, by their ids.
+    pub(crate) posted: Posted,
     /// What a Discord channel's voice comes in with: given to whoever started the match, and to
     /// the site's streamers, to pass on with the bot's command.
     pub(crate) invite: OnceLock<String>,
