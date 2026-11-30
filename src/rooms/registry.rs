@@ -24,7 +24,8 @@ const STALE: Duration = Duration::from_hours(1);
 /// A room picked up within this of its last save played on meanwhile (a deploy): after longer its
 /// process was gone, and so was its relay.
 const PLAYED_ON: Duration = Duration::from_mins(2);
-/// A room file not saved or touched for this long has no process playing it (they do every second).
+/// A room file not saved or touched for this long has no process playing it (they do every second,
+/// but not while they stop).
 const QUIET: Duration = Duration::from_secs(5);
 /// A live match's `.dem` file not written for this long is past what its recording keeps.
 const LIVE_DEMO_KEPT: Duration = Duration::from_hours(3);
@@ -58,6 +59,8 @@ pub(crate) struct Rooms {
     maps: Option<PathBuf>,
     /// Quiet room files found to have no relay.
     unrelayed: Mutex<HashSet<String>>,
+    /// This process's mark in the room files it saves: a room is saved by one process at a time.
+    mark: String,
 }
 
 /// A room open here, and what goes with it.
@@ -107,6 +110,15 @@ struct SavedRoom {
     room: Saved,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     by: Option<String>,
+    /// The mark of the process that saved it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mark: Option<String>,
+}
+
+/// Whose a room's file is.
+#[derive(Deserialize)]
+struct SavedBy {
+    mark: Option<String>,
 }
 
 /// What keeps match `from` watched for a room on it: a live one only.
@@ -127,7 +139,7 @@ fn marker_file(id: &str) -> String {
 
 impl Rooms {
     pub(crate) fn new(store: Option<Store>, relays: Option<Arc<Pool>>) -> Rooms {
-        Rooms { store, relays, ..Rooms::default() }
+        Rooms { store, relays, mark: crate::matches::sessions::random_id(), ..Rooms::default() }
     }
 
     /// Their relays draw strokes on the floors of the maps kept in `cache`.
@@ -238,7 +250,7 @@ impl Rooms {
         let removed = lock(&self.open).remove(&oldest.id);
         if let Some(entry) = removed {
             entry.room.stop();
-            self.forget_room(&oldest.id);
+            self.forget_room(&entry);
         }
         Ok(())
     }
@@ -327,7 +339,10 @@ impl Rooms {
             Source::Pinned(_) | Source::Demo(_) => None,
         };
         open.insert(id.to_string(), Entry { _viewer: viewer, ..Entry::new(&room, Some(saved.source), saved.by.as_deref()) });
+        drop(open);
         tracing::info!("room {} picked up", logged(id));
+        // Saved at once, with this process's mark: the one that had it saves it no more.
+        self.save(&room);
         Some(room)
     }
 
@@ -348,16 +363,21 @@ impl Rooms {
 
     fn save(&self, room: &Room) {
         let Some(store) = &self.store else { return };
-        let Some((source, by)) = lock(&self.open).get(&room.id).and_then(|e| Some((e.source.clone()?, e.by.clone().map(|(b, _)| b))))
+        let Some((source, by, saved_here)) = lock(&self.open)
+            .get(&room.id)
+            .and_then(|e| Some((e.source.clone()?, e.by.clone().map(|(b, _)| b), e.written.contains_key(&file(&room.id)))))
         else {
             return;
         };
+        if saved_here && self.is_anothers(store, &room.id) {
+            return;
+        }
         if let Source::Demo(demo) = source {
             store.touch(&demo_output(demo));
             store.touch(&demo_dem(demo));
             store.touch(&crate::matches::sessions::demo_info(demo));
         }
-        let mut saved = SavedRoom { source, room: room.saved(), by };
+        let mut saved = SavedRoom { source, room: room.saved(), by, mark: Some(self.mark.clone()) };
         // The marker has a file of its own: it is not rewritten every second with where playback is.
         let marker = std::mem::take(&mut saved.room.markers);
         let written = serde_json::to_vec(&saved)
@@ -367,6 +387,13 @@ impl Rooms {
         if let Err(e) = written {
             fault!("saving room {}: {e:#}", logged(&room.id));
         }
+    }
+
+    /// Whether room `id`, saved here before, is another process's now: that one picked it up (a
+    /// deploy's next, as the room's pages reconnected to it) and saved it, or ended it.
+    fn is_anothers(&self, store: &Store, id: &str) -> bool {
+        let by = store.take(&file(id)).ok().and_then(|saved| serde_json::from_slice::<SavedBy>(&saved).ok());
+        by.is_none_or(|by| by.mark.as_deref() != Some(&self.mark))
     }
 
     /// Writes `plain` as room `id`'s file `name`, or only touches it (for the sweep) if it holds
@@ -420,23 +447,24 @@ impl Rooms {
         for room in self.rooms() {
             room.tend_relay();
         }
-        let mut ended = Vec::new();
-        lock(&self.open).retain(|id, e| {
-            let keep = e.room.idle_for().is_none_or(|t| t < linger);
-            if !keep {
-                e.room.stop();
-                ended.push(id.clone());
-            }
-            keep
-        });
-        for id in ended {
-            self.forget_room(&id);
+        let ended: Vec<Entry> = {
+            let mut open = lock(&self.open);
+            let idle: Vec<String> =
+                open.iter().filter(|(_, e)| e.room.idle_for().is_some_and(|t| t >= linger)).map(|(id, _)| id.clone()).collect();
+            idle.iter().filter_map(|id| open.remove(id)).collect()
+        };
+        for entry in ended {
+            entry.room.stop();
+            self.forget_room(&entry);
         }
     }
 
-    /// Forgets the files of room `id`, ended.
-    fn forget_room(&self, id: &str) {
-        if let Some(store) = &self.store {
+    /// Forgets the files of a room that ended, unless they are another process's now.
+    fn forget_room(&self, ended: &Entry) {
+        let id = &ended.room.id;
+        if let Some(store) = &self.store
+            && !(ended.written.contains_key(&file(id)) && self.is_anothers(store, id))
+        {
             store.forget(&file(id));
             store.forget(&marker_file(id));
         }

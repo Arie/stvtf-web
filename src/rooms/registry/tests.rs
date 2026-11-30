@@ -293,3 +293,30 @@ fn the_sweep_leaves_the_demos_of_a_match_still_running() {
 fn saved_at(s: &Saved) -> u64 {
     serde_json::to_value(s).unwrap()["at"].as_u64().unwrap()
 }
+
+#[test]
+fn a_room_the_next_process_picked_up_is_saved_by_that_one_only() {
+    use crate::rooms::room::{Control, Draw};
+    let (sessions, dir) = demo();
+    let rooms = Rooms::new(Some(store(&dir)), None);
+    let m = sessions.get("demo").unwrap();
+    let r = rooms.open(&m, m.recording().unwrap(), "me", None, None).unwrap();
+    // A deploy: the next process runs, and the pages are still on this one.
+    let next = Rooms::new(Some(store(&dir)), None);
+    r.control(&Control { paused: Some(true), seek: Some(300), ..Default::default() }).unwrap();
+    rooms.persist();
+    let again = next.get(&r.id, &sessions).expect("picked up");
+    assert_eq!(saved_at(&again.saved()), 300, "what was done here until its pages went over");
+    again.control(&Control { seek: Some(600), ..Default::default() }).unwrap();
+    again.draw(&Draw { stroke: 1, points: vec![[5.0, 5.0, 0.0]], end: false }, "me").unwrap();
+    next.persist();
+    // This one saves once more as it stops, and its room, nobody in it, ends.
+    r.control(&Control { seek: Some(100), ..Default::default() }).unwrap();
+    rooms.persist();
+    rooms.reap(Duration::ZERO);
+    again.stop();
+
+    let after = Rooms::new(Some(store(&dir)), None);
+    let saved = after.get(&r.id, &sessions).expect("its files are the next process's").saved();
+    assert_eq!((saved_at(&saved), saved.markers.values().map(Vec::len).sum::<usize>()), (600, 1));
+}
