@@ -836,6 +836,30 @@ test("the speakers list mutes a player, a team and everyone, and turns voice off
   await page.close();
 });
 
+test("the arrow keys on a speaker's volume change it, and do not jump in the match", async () => {
+  const { page, errors } = await openSpeakers({});
+  await until(
+    page,
+    () => !document.getElementById("roombar").hidden && document.getElementById("rb-clock").textContent,
+  );
+  let jumps = 0;
+  page.on("request", r => (jumps += Number(/\/(rewind|control)$/.test(r.url()))));
+  const slider = `#voicelist [data-volume="${await page.getAttribute("#voicelist [data-volume]", "data-volume")}"]`;
+  const volume = () => page.$eval(slider, (/** @type {HTMLInputElement} */ el) => Number(el.value));
+  const was = await volume();
+  await page.press(slider, "ArrowLeft");
+  assert.equal(await volume(), was - 1);
+  await page.press(slider, "ArrowRight");
+  assert.equal(await volume(), was);
+  // On the page itself the arrows still jump.
+  await page.evaluate(() => /** @type {HTMLElement} */ (document.activeElement).blur());
+  await page.keyboard.press("ArrowLeft");
+  for (let i = 0; i < 100 && !jumps; i++) await page.waitForTimeout(50);
+  assert.equal(jumps, 1);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test("comms for Discord: the command to paste is copied, with the delay asked for", async () => {
   /** @type {{ comms?: object }} */
   const site = {};

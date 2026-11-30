@@ -136,7 +136,7 @@ class Playbar {
     const at = () => this.at(),
       control = (/** @type {Control} */ c) => this.control(c);
     this.zooms();
-    shortcuts(() => (this.allowed ? this.last : null), control, at);
+    shortcuts(() => (this.allowed ? this.last : null), control, at, time);
     timesJump(() => this.allowed, control, at);
   }
 
@@ -360,18 +360,24 @@ function timesJump(allowed, control, at) {
     });
 }
 
-// Space pauses, the arrow keys jump, while playback is known and this viewer drives it.
-/** @param {() => PlaybackLine | null} playing @param {(c: Control) => unknown} control @param {() => number} at */
-function shortcuts(playing, control, at) {
+/** @type {Record<string, number>} How far each arrow key jumps. */
+const ARROWS = { ArrowLeft: -STEP_MS, ArrowRight: STEP_MS };
+// Space pauses, the arrow keys jump, while playback is known and this viewer drives it. The arrows
+// stay a slider's own (a speaker's volume), except on the timeline's, `time`.
+/**
+ * @param {() => PlaybackLine | null} playing @param {(c: Control) => unknown} control
+ * @param {() => number} at @param {HTMLInputElement} time
+ */
+function shortcuts(playing, control, at, time) {
   env.keys.addEventListener("keydown", e => {
     const last = playing();
     const target = /** @type {Element} */ (e.composedPath()[0]);
     if (!last || e.ctrlKey || e.metaKey || e.altKey || target.closest?.("input:not([type=range]), select, textarea"))
       return;
+    const step = target === time || !target.closest?.("input") ? ARROWS[e.key] : undefined;
     // Space on a focused button presses that button instead.
     if (e.key === " " && !target.closest?.("button")) control({ paused: !last.paused });
-    else if (e.key === "ArrowLeft") control({ seek: Math.max(0, Math.round(at() - STEP_MS)) });
-    else if (e.key === "ArrowRight") control({ seek: Math.round(at() + STEP_MS) });
+    else if (step) control({ seek: Math.max(0, Math.round(at() + step)) });
     else return;
     e.preventDefault();
   });
