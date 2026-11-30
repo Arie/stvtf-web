@@ -127,14 +127,23 @@ env.keys.addEventListener("keyup", e => {
 });
 env.keys.addEventListener("blur", () => showBoard(false));
 // Tab is the scoreboard's for a viewer using the pointer. It moves focus, as on any page, for one
-// using the keyboard: nobody moved the pointer here since they last tabbed, or the focus they are
-// on was put there by a key. Shift and Tab always moves focus.
+// using the keyboard: nobody clicked or moved the pointer a little way here since they last tabbed.
+// Shift and Tab always moves focus.
 let pointing = false;
-for (const type of ["pointermove", "pointerdown"]) env.keys.addEventListener(type, () => (pointing = true));
+// How far the pointer went since the last Tab; a nudge of the mouse is not pointing.
+let travelled = 0;
+/** @type {{x: number, y: number} | null} */
+let at = null;
+env.keys.addEventListener("pointerdown", () => (pointing = true));
+env.keys.addEventListener("pointermove", e => {
+  const ev = /** @type {PointerEvent} */ (e);
+  if (at) travelled += Math.hypot(ev.clientX - at.x, ev.clientY - at.y);
+  at = { x: ev.clientX, y: ev.clientY };
+  if (travelled >= 24) pointing = true;
+});
 /** @param {KeyboardEvent} e */
 function tabMovesFocus(e) {
-  const focused = /** @type {Element} */ (e.composedPath()[0]);
-  return OVERLAY || e.shiftKey || !pointing || Boolean(focused.matches?.(":focus-visible"));
+  return OVERLAY || e.shiftKey || !pointing;
 }
 // What each key does (Tab is held, so it is handled on its own).
 const KEYS = {
@@ -181,7 +190,11 @@ env.keys.addEventListener("keydown", e => {
   )
     return;
   if (e.key === "Tab") {
-    if (tabMovesFocus(e)) return void (pointing = false);
+    if (tabMovesFocus(e)) {
+      pointing = false;
+      travelled = 0;
+      return;
+    }
     e.preventDefault();
     showBoard(true);
     return;

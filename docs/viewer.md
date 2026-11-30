@@ -164,8 +164,8 @@ blue spawns left (`rotate` changes that).
 | `x` / `j` / `l` | all layers / jump trails / loadouts           |
 | `?`             | this list                                     |
 
-Tab moves focus instead, as on any page, for someone using the keyboard: until the pointer moves
-over the viewer, and on a control reached by key. Shift and Tab always does.
+Tab moves focus instead, as on any page, for someone using the keyboard: until they click or move
+the pointer a little way over the viewer. Shift and Tab always does.
 
 Choices are kept per browser, except `g`'s. All layers are on by default (the overlay shows capture areas only).
 Layers that need detail lines make the page ask for `?detail=1`.
