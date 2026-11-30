@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::app::{App, LINGER, Matches, ROOM_LINGER};
+use super::matches::sessions::Sessions;
 
 /// How often the sessions and rooms are reaped: one housekeeping round.
 pub(super) const HOUSEKEEPING: Duration = Duration::from_millis(250);
@@ -27,6 +28,18 @@ pub(super) fn live_ids(matches: &Matches) -> std::collections::HashSet<String> {
     sessions.with_demos()
 }
 
+/// What a process told to stop does before it exits.
+pub(super) fn stop_cleanly(app: &App, sessions: &Sessions) {
+    // Done first, so that what is saved is the state at the stop; the rooms play on meanwhile.
+    sessions.finish_giving();
+    // The feed up to now, and the voice held, for the process that takes over.
+    sessions.persist();
+    sessions.save_voice(true);
+    app.rooms.persist();
+    // The recordings were waited for above: not once more.
+    sessions.disconnect_all();
+}
+
 /// Stops idle matches and saves the running ones, and on Ctrl-C disconnects them all cleanly
 /// before exiting.
 pub(super) fn keep_house(app: Arc<App>, stop: &'static AtomicBool) -> std::thread::JoinHandle<()> {
@@ -34,14 +47,7 @@ pub(super) fn keep_house(app: Arc<App>, stop: &'static AtomicBool) -> std::threa
         let Matches::Many(sessions) = &app.matches else { return };
         for round in 0u64.. {
             if stop.load(Ordering::Relaxed) {
-                // Done first, so that what is saved is the state at the stop; the rooms play on
-                // meanwhile.
-                sessions.finish_giving();
-                // The feed up to now, and the voice held, for the process that takes over.
-                sessions.persist();
-                sessions.save_voice(true);
-                app.rooms.persist();
-                sessions.stop_all();
+                stop_cleanly(&app, sessions);
                 return;
             }
             sessions.reap(LINGER);

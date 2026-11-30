@@ -41,7 +41,8 @@ pub(super) const ASK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 600 
 
 /// How long a process told to stop records on for the recordings asked for and not yet at the
 /// tick asked at: some more than a new connection's first frame is ahead of the stream (11 s
-/// seen). With [`ASK_WAIT`], within the 30 s Kamal gives a container to stop.
+/// seen). With [`ASK_WAIT`], which a stop waits once, within the 30 s Kamal gives a container to
+/// stop.
 pub(crate) const STOP_WAIT: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 15_000 });
 
 /// The server of a match that watches none: the demo, a demos.tf demo.
@@ -430,7 +431,8 @@ impl Sessions {
         // Taken over by a release whose streams have no tick yet: it has asked for nothing so
         // far, and what is given now would end short of where it begins.
         let taken_over = self.store.as_ref().is_some_and(|store| store.taken_over(&self.claim));
-        let unasked = |s: &Arc<Session>| !s.giving.load(Ordering::Relaxed) && s.live.get().is_some_and(|r| r.is_written());
+        // A match whose watcher gave up is recorded no more: nobody asks for its file at a tick.
+        let unasked = |s: &Arc<Session>| s.is_live() && !s.giving.load(Ordering::Relaxed) && s.live.get().is_some_and(|r| r.is_written());
         while taken_over && told.elapsed() < ASK_WAIT && self.lock().values().any(unasked) {
             std::thread::sleep(super::record::RECORD_POLL);
         }
@@ -440,11 +442,18 @@ impl Sessions {
         }
     }
 
-    /// Disconnects every watcher cleanly, so the servers free their `SourceTV` slots, once the
-    /// recordings asked for are given (see [`Sessions::finish_giving`]). Their saved files stay
-    /// for the process that takes over, the recordings this one writes closed into theirs.
+    /// Disconnects every watcher cleanly, once the recordings asked for are given (see
+    /// [`Sessions::finish_giving`]): a stop that saves nothing in between.
+    #[cfg(test)]
     pub fn stop_all(&self) {
         self.finish_giving();
+        self.disconnect_all();
+    }
+
+    /// Disconnects every watcher cleanly, so the servers free their `SourceTV` slots. Their saved
+    /// files stay for the process that takes over, the recordings this one writes closed into
+    /// theirs.
+    pub fn disconnect_all(&self) {
         let all: Vec<Arc<Session>> = self.lock().drain().map(|(_, s)| s).collect();
         for s in &all {
             s.stop.store(true, Ordering::Relaxed);

@@ -9,7 +9,7 @@ use stvtf::Line;
 use stvtf::output::Status;
 
 use super::ids::random_id;
-use super::pool::{STOP_WAIT, Sessions};
+use super::pool::{ASK_WAIT, STOP_WAIT, Sessions};
 use super::record::{GIVE_BY, GIVE_WAIT, given_file, take_file};
 use super::session::Session;
 use super::store::Store;
@@ -449,5 +449,46 @@ fn a_recording_picked_up_whose_watcher_gives_up_is_not_catching_up_for_good() {
     let (new, _) = start_on(&dir);
     let rec = new.get(&id).unwrap().ready().unwrap();
     until("its recording to have all it will", || !rec.is_catching_up());
+    new.stop_all();
+}
+
+/// What a process told to stop does (see `housekeeping`), for the matches in `sessions`.
+fn told_to_stop(sessions: Sessions) -> Duration {
+    let app = crate::testing::app(crate::app::Matches::Many(sessions));
+    let crate::app::Matches::Many(sessions) = &app.matches else { unreachable!() };
+    let told = Instant::now();
+    crate::housekeeping::stop_cleanly(&app, sessions);
+    told.elapsed()
+}
+
+#[test]
+fn a_release_told_to_stop_waits_once_for_its_files_to_be_asked_for() {
+    let dir = TempDir::new("handover");
+    let target = "192.0.2.51:27020";
+    script(target, stream("cp_a", 1000..=1700), None);
+    let (old, _) = start_on(&dir);
+    let m = old.open(&format!("{target} tv"), None, None).unwrap();
+    until("its lines", || ticks_of(&m.ready().unwrap()).last() == Some(&1700));
+    // The next release has no stream yet, and asks for nothing.
+    let (new, _) = start_on(&dir);
+    let took = told_to_stop(old);
+    assert!(took >= ASK_WAIT && took < ASK_WAIT * 2, "{took:?}");
+    let rec = new.get(&m.id).unwrap().ready().unwrap();
+    until("the file, given unasked, to be the new release's", || rec.is_written());
+    new.stop_all();
+}
+
+#[test]
+fn a_release_told_to_stop_does_not_wait_for_a_match_that_gave_up() {
+    let dir = TempDir::new("handover");
+    let target = "192.0.2.52:27020";
+    script(target, stream("cp_a", 1000..=1700), Some("the server is gone"));
+    let (old, _) = start_on(&dir);
+    let m = old.open(&format!("{target} tv"), None, None).unwrap();
+    until("its watcher to give up", || m.gave_up());
+    // Nothing more is recorded of it: the next release never has a tick to ask at.
+    let (new, _) = start_on(&dir);
+    let took = told_to_stop(old);
+    assert!(took < ASK_WAIT / 2, "{took:?}");
     new.stop_all();
 }
