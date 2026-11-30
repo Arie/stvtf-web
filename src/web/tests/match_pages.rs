@@ -332,11 +332,11 @@ fn a_matchs_demos_with_comms_are_listed_and_downloaded_the_match_gone_too() {
     let cookie = said.lines().find(|l| l.starts_with("Set-Cookie: built=a1b2;")).unwrap_or_default();
     assert!(["; Path=/", "; Max-Age=60", "; SameSite=Lax"].iter().all(|a| cookie.contains(a)), "{said}");
     assert!(!marked("a;b").contains("Set-Cookie") && !head.contains("Set-Cookie"));
-    // Asked for again soon after, it is the one built already (unless another was built between).
+    // Asked for again soon after, it is the one built already.
     let Matches::Many(sessions) = &app.matches else { panic!() };
     let dir = &sessions.store.as_ref().unwrap().dir;
     let again = || matches::build_comms_demo(dir, &id, "100", &app.voice.who).unwrap();
-    assert!((0..5).any(|_| Arc::ptr_eq(&again(), &again())));
+    assert!(Arc::ptr_eq(&again(), &again()));
     // Nothing of another match, or by another name.
     let other = "cd".repeat(16);
     assert!(get(&app, &format!("/w/{other}/demos"), "").ends_with("[]"));
@@ -354,6 +354,18 @@ fn a_matchs_demos_with_comms_are_listed_and_downloaded_the_match_gone_too() {
     let month = Duration::from_hours(30 * 24);
     assert!(gone.contains(&format!("<p>{} · 1 map with comms</p>", day(written))), "{gone}");
     assert!(gone.contains(&format!("Kept until {}</p>", day(written + month))), "{gone}");
+}
+
+#[test]
+fn two_demos_with_comms_asked_for_in_turn_are_each_built_once() {
+    let id = "ef".repeat(16);
+    let (app, dir) = kept_app(&id);
+    for end in ["dem", "dem.voice"] {
+        std::fs::copy(dir.join(format!("kept-{id}-100.{end}")), dir.join(format!("kept-{id}-200.{end}"))).unwrap();
+    }
+    let built = |file: &str| matches::build_comms_demo(&dir, &id, file, &app.voice.who).unwrap();
+    let (first, other) = (built("100"), built("200"));
+    assert!(Arc::ptr_eq(&first, &built("100")) && Arc::ptr_eq(&other, &built("200")));
 }
 
 #[test]

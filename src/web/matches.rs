@@ -2,8 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
 use axum::Json;
@@ -16,6 +15,7 @@ use serde::Deserialize;
 
 use super::answer::{marks_from, query_of, unix_now};
 use super::asked::{Marks, MatchAt, Stream, Visit, answer, is_moment};
+use super::built::{CommsDemo, DEMOS, NotBuilt};
 use super::client::counted;
 use super::events::{stream, too_many_streams};
 use super::limits::MAX_DELAY_S;
@@ -342,61 +342,29 @@ fn watch_comms_demo(v: &Visit, sessions: &Sessions, at: &MatchAt, file: &str) ->
     }
 }
 
-/// How long a demo built stays at hand for the next to ask for it.
-const BUILT_FOR: Duration = Duration::from_secs(60);
-
-/// A demo with its comms written in: what to call it, and the demo.
-pub(super) struct CommsDemo {
-    pub(super) name: String,
-    pub(super) bytes: Vec<u8>,
-}
-
-/// The demo last built (by match and file), and when: whoever asks for it again meanwhile gets
-/// the same.
-struct Built {
-    key: String,
-    at: Instant,
-    demo: Arc<CommsDemo>,
-}
-
-static BUILT: Mutex<Option<Built>> = Mutex::new(None);
-
 /// The demo `file` of match `id` with its comms written in: built once for all who ask at a
-/// time or soon after. One at a time: a demo is built in memory.
-pub(super) fn build_comms_demo(dir: &Path, id: &str, file: &str, who: &WhoIsWho) -> Option<Arc<CommsDemo>> {
-    let key = format!("{id}/{file}");
-    let mut last = lock(&BUILT);
-    if let Some(built) = last.as_ref().filter(|b| b.key == key && b.at.elapsed() < BUILT_FOR) {
-        return Some(built.demo.clone());
+/// time or soon after.
+pub(super) fn build_comms_demo(dir: &Path, id: &str, file: &str, who: &WhoIsWho) -> Result<Arc<CommsDemo>, NotBuilt> {
+    // One there is: what names none takes no other's place.
+    if !crate::matches::live_demos::downloads(dir, id).iter().any(|d| d.file == file) {
+        return Err(NotBuilt::None);
     }
-    *last = None;
-    let built = crate::matches::live_demos::build(dir, id, file, &|key| who.account_now(key)).ok()?;
-    let (name, bytes) = (built.name, built.demo);
-    let demo = Arc::new(CommsDemo { name, bytes });
-    let at = Instant::now();
-    *last = Some(Built { key, at, demo: demo.clone() });
-    // Not kept in memory once nobody asks any more.
-    std::thread::spawn(move || {
-        std::thread::sleep(BUILT_FOR);
-        let mut last = lock(&BUILT);
-        if last.as_ref().is_some_and(|b| b.at == at) {
-            *last = None;
-        }
-    });
-    Some(demo)
+    DEMOS.once(&format!("{id}/{file}"), || {
+        let built = crate::matches::live_demos::build(dir, id, file, &|key| who.account_now(key)).ok()?;
+        Some(CommsDemo { name: built.name, bytes: built.demo })
+    })
 }
 
 /// `GET /w/<id>/demos/<file>.dem`: that demo as TF2 plays it, the comms written into it. Asked
 /// with `?built=<mark>`, the answer sets that mark as a cookie: the page that waits for it then
 /// knows the demo is built and on its way.
 fn comms_demo(app: &App, sessions: &Sessions, mark: Option<&str>, id: &str, file: &str) -> Response {
-    let built = sessions
-        .store
-        .as_ref()
-        .filter(|_| sessions::is_id(id))
-        .zip(file.strip_suffix(".dem"))
-        .and_then(|(store, file)| build_comms_demo(&store.dir, id, file, &app.voice.who));
-    let Some(built) = built else { return (StatusCode::NOT_FOUND, "No such demo.").into_response() };
+    let asked = sessions.store.as_ref().filter(|_| sessions::is_id(id)).zip(file.strip_suffix(".dem"));
+    let built = match asked.map_or(Err(NotBuilt::None), |(store, file)| build_comms_demo(&store.dir, id, file, &app.voice.who)) {
+        Ok(built) => built,
+        Err(NotBuilt::None) => return (StatusCode::NOT_FOUND, "No such demo.").into_response(),
+        Err(NotBuilt::Busy) => return (StatusCode::SERVICE_UNAVAILABLE, "Busy").into_response(),
+    };
     let attachment = format!(r#"attachment; filename="{}""#, built.name);
     let headers = [(header::CONTENT_TYPE, "application/octet-stream".to_string()), (header::CONTENT_DISPOSITION, attachment)];
     let mark = mark.filter(|m| m.len() <= 16 && m.bytes().all(|b| b.is_ascii_alphanumeric()));
