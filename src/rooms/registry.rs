@@ -121,6 +121,14 @@ struct SavedBy {
     mark: Option<String>,
 }
 
+/// Whose a saved room's file is.
+enum Held {
+    Here,
+    Another,
+    /// Saved by a process from before rooms were marked.
+    Unmarked,
+}
+
 /// What keeps match `from` watched for a room on it: a live one only.
 fn watching(from: &Arc<Session>, source: &Source) -> Option<Viewer> {
     matches!(source, Source::Live(_)).then(|| Viewer::new(from.clone()))
@@ -369,8 +377,17 @@ impl Rooms {
         else {
             return;
         };
-        if saved_here && self.is_anothers(store, &room.id) {
-            return;
+        if saved_here {
+            match self.held_by(store, &room.id) {
+                Held::Another => return,
+                // A process from before the marks wrote over it as it stopped: written again below.
+                Held::Unmarked => {
+                    if let Some(e) = lock(&self.open).get_mut(&room.id) {
+                        e.written.remove(&file(&room.id));
+                    }
+                }
+                Held::Here => {}
+            }
         }
         if let Source::Demo(demo) = source {
             store.touch(&demo_output(demo));
@@ -389,11 +406,15 @@ impl Rooms {
         }
     }
 
-    /// Whether room `id`, saved here before, is another process's now: that one picked it up (a
+    /// Whose room `id`, saved here before, is now. Another process's if that one picked it up (a
     /// deploy's next, as the room's pages reconnected to it) and saved it, or ended it.
-    fn is_anothers(&self, store: &Store, id: &str) -> bool {
+    fn held_by(&self, store: &Store, id: &str) -> Held {
         let by = store.take(&file(id)).ok().and_then(|saved| serde_json::from_slice::<SavedBy>(&saved).ok());
-        by.is_none_or(|by| by.mark.as_deref() != Some(&self.mark))
+        match by.map(|by| by.mark) {
+            Some(Some(mark)) if mark == self.mark => Held::Here,
+            Some(None) => Held::Unmarked,
+            _ => Held::Another,
+        }
     }
 
     /// Writes `plain` as room `id`'s file `name`, or only touches it (for the sweep) if it holds
@@ -463,7 +484,7 @@ impl Rooms {
     fn forget_room(&self, ended: &Entry) {
         let id = &ended.room.id;
         if let Some(store) = &self.store
-            && !(ended.written.contains_key(&file(id)) && self.is_anothers(store, id))
+            && !(ended.written.contains_key(&file(id)) && matches!(self.held_by(store, id), Held::Another))
         {
             store.forget(&file(id));
             store.forget(&marker_file(id));

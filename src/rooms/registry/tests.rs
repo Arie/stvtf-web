@@ -322,6 +322,30 @@ fn a_room_the_next_process_picked_up_is_saved_by_that_one_only() {
 }
 
 #[test]
+fn a_room_picked_up_is_saved_again_after_an_unmarked_process_writes_it() {
+    use crate::rooms::room::Control;
+    let (sessions, dir) = demo();
+    let rooms = Rooms::new(Some(store(&dir)), None);
+    let m = sessions.get("demo").unwrap();
+    let r = rooms.open(&m, m.recording().unwrap(), "me", None, None).unwrap();
+    rooms.persist();
+    let next = Rooms::new(Some(store(&dir)), None);
+    let again = next.get(&r.id, &sessions).expect("picked up");
+    again.control(&Control { paused: Some(true), seek: Some(600), ..Default::default() }).unwrap();
+    next.persist();
+    // The process before, from before the marks, saves its own copy as it stops.
+    let s = store(&dir);
+    let mut old: serde_json::Value = serde_json::from_slice(&s.take(&file(&r.id)).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("mark");
+    old["room"]["at"] = 100.into();
+    s.put(&file(&r.id), &serde_json::to_vec(&old).unwrap()).unwrap();
+    next.persist();
+
+    let after = Rooms::new(Some(store(&dir)), None);
+    assert_eq!(saved_at(&after.get(&r.id, &sessions).expect("still saved").saved()), 600);
+}
+
+#[test]
 fn the_sweep_leaves_the_recording_of_a_match_still_running() {
     let dir = TempDir::new("sweep-recording");
     let store = store(&dir);
