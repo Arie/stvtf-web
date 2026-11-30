@@ -122,7 +122,7 @@ test("the page shows the match: map, players, kills", async () => {
   await until(page, () => ["blue", "red"].every(t => document.getElementById(`hud-${t}`).children.length >= 6));
   await until(page, () => document.getElementById("feed").children.length > 0);
   assert.ok((await colours(page)) > 20, "the map is drawn");
-  await page.mouse.move(300, 300);
+  await page.mouse.move(300, 300, { steps: 5 });
   await page.keyboard.down("Tab");
   await until(page, () => !document.getElementById("board").hidden);
   assert.match(await page.textContent("#board"), /Player \d+/, "the scoreboard lists the players");
@@ -143,6 +143,7 @@ test("a page that is not drawn, as in a hidden tab, still handles its events", a
     const { events, snaps } = window.viewState;
     return [Math.min(...events.map(e => e.tick)), snaps[0].tick];
   });
+  assert.ok((await page.$eval("#feed", el => el.children.length)) > 0, "events were handled");
   assert.ok(oldest >= first, `an event of tick ${oldest} waits, the snapshots start at ${first}`);
   assert.deepEqual(errors, []);
   await page.close();
@@ -217,12 +218,19 @@ test("Tab moves focus for a viewer using the keyboard", async () => {
   const first = await focused();
   assert.notEqual(first, "BODY", "the first Tab focuses a control");
   assert.ok(await page.$eval("#board", el => el.hidden), "and shows no scoreboard");
-  // The pointer moving over the page does not take Tab from someone tabbing through it.
+  // A nudge of the mouse does not take Tab from someone tabbing through the page.
   await page.mouse.move(300, 300);
+  await page.mouse.move(310, 305);
   await page.keyboard.press("Tab");
   assert.notEqual(await focused(), first, "the second Tab moves on");
   await page.keyboard.press("Shift+Tab");
   assert.equal(await focused(), first, "Shift and Tab moves back");
+  // Moving the pointer does: Tab is the scoreboard again.
+  await page.mouse.move(500, 400, { steps: 5 });
+  await page.keyboard.down("Tab");
+  await until(page, () => !document.getElementById("board").hidden);
+  assert.equal(await focused(), first, "the focus stays");
+  await page.keyboard.up("Tab");
   assert.deepEqual(errors, []);
   await page.close();
 });
