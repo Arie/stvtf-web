@@ -167,7 +167,7 @@ blue spawns left (`rotate` changes that).
 Tab moves focus instead, as on any page, for someone using the keyboard: until the pointer moves
 over the viewer, and on a control reached by key. Shift and Tab always does.
 
-Choices are kept per browser. All layers are on by default (the overlay shows capture areas only).
+Choices are kept per browser, except `g`'s. All layers are on by default (the overlay shows capture areas only).
 Layers that need detail lines make the page ask for `?detail=1`.
 
 ## Broadcast overlay
