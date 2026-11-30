@@ -273,7 +273,7 @@ enum Route {
     Live,
 }
 
-#[allow(clippy::too_many_lines, reason = "a table: every kind of line, and its route")]
+#[allow(clippy::too_many_lines, clippy::match_same_arms, reason = "a table: every kind of line, and its route")]
 fn route(line: &Line) -> Route {
     match line {
         Line::Status(_) | Line::Server(_) | Line::World(_) | Line::Snapshot(_) => Route::State,
@@ -356,6 +356,8 @@ fn route(line: &Line) -> Route {
         | Line::Pause(_) => Route::Live,
         Line::Voice(v) if v.pause => Route::Kept,
         Line::Voice(_) => Route::Voice,
+        // A kind of line newer than this table.
+        _ => Route::Live,
     }
 }
 
