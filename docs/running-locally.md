@@ -64,6 +64,67 @@ TF2 only plays demos recorded on its current version; a room says so when it can
 - Leave out `--public`: it refuses private and internal addresses, LAN servers among them.
 - `--relay-host` should be an IP address: the *Open in TF2* link needs one.
 - Map backgrounds come from the internet (demos.tf's overviews, map files from serveme.tf's
-  public fastdl, cached in `cache/`). Without internet, matches play without them.
+  public fastdl, cached in `cache/`). Without internet, see [At a LAN](#at-a-lan).
+
+## At a LAN
+
+An event without internet needs a few things set up beforehand.
+
+### Game servers
+
+In each game server's config:
+
+```
+tv_enable 1
+tv_transmitall 1
+tv_relayvoice 1
+tv_maxclients 8
+```
+
+- `tv_enable 1` starts SourceTV at the next map change.
+- `tv_transmitall 1` sends all players all the time. Without it the page only shows what
+  SourceTV's own camera is looking at.
+- `tv_relayvoice 1` sends the players' voice along. League configs often set it to 0; keep it at
+  0 if the players should not be heard.
+- The site takes one SourceTV slot on each server it watches, so count one more in
+  `tv_maxclients` than you need for spectators and casters.
+- The password in the connect string is the server's `tv_password`.
+
+### Maps
+
+Do this at home, while you have internet:
+
+1. Start the site once and leave it running for a few minutes. It fetches demos.tf's overviews
+   and builds the most played maps into `cache/`.
+2. Get the nicer overviews: download `rendered-large.tar.bz2` and `world-info.tar.bz2` from
+   [maps.tf2.lol](https://maps.tf2.lol/rendered/) and unpack them into the cache:
+
+   ```sh
+   mkdir -p cache/rendered
+   tar -xjf rendered-large.tar.bz2 -C cache/rendered
+   tar -xjf world-info.tar.bz2 -C cache/rendered
+   ```
+
+At the event, start the site with `--offline`, so it does not wait for an internet that is not
+there. For every map the event plays that was not built at home (a newer version, a custom map),
+copy its `.bsp` from the game server's `tf/maps/` folder into `cache/`. The site builds the map
+from it the first time a match on that map is watched, and leaves the file there.
+
+### Links for OBS
+
+A match that nobody watches for 3 minutes ends, and the same server gets a new link when it is
+watched again. Start the site with `--linger 1440` to keep matches, and so their links and
+overlay addresses, for a day. With `--sessions` they also survive a restart.
+
+### Who may start matches
+
+By default anyone at the LAN who opens the page can start matches, place cameras and upload
+demos. To keep that to yourself, start the site with a key:
+
+```sh
+STVTF_ADMIN_KEY='a long secret' ./target/release/stvtf-web --listen 0.0.0.0:8080 …
+```
+
+Enter the key on the front page. Everyone else can still watch and open rooms.
 
 `--help` lists every option; [running](running.md) has the details.
