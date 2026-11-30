@@ -104,10 +104,10 @@ impl Sessions {
         lock(&self.map).values().filter(|s| s.is_live()).cloned().collect()
     }
 
-    /// The ids of the matches that have demos rooms can be relayed from: live, or given up but
-    /// not ended.
-    pub(crate) fn with_demos(&self) -> std::collections::HashSet<String> {
-        lock(&self.map).values().filter(|s| s.demos.get().is_some()).map(|s| s.id.clone()).collect()
+    /// The ids of the matches whose recordings, and demos rooms can be relayed from, are in use:
+    /// live, or given up but not ended.
+    pub(crate) fn recorded(&self) -> std::collections::HashSet<String> {
+        lock(&self.map).values().filter(|s| s.watches_server()).map(|s| s.id.clone()).collect()
     }
 
     pub fn list(&self) -> Vec<Listed> {

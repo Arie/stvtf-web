@@ -473,14 +473,16 @@ impl Rooms {
 
     /// Drops saved rooms nobody came back for, demos no room plays, and the files of live matches
     /// gone: those not written or used for an hour. A live match's `.dem` files go three hours
-    /// after they were last written, unless the match is still running (`live`, by id). Run at
-    /// start and from time to time.
+    /// after they were last written. Neither while the match is still running (`live`, by id):
+    /// one whose watcher gave up is recorded no more, and rooms may still be on it. Run at start
+    /// and from time to time.
     pub(crate) fn sweep(&self, live: &HashSet<String>) {
         let Some(store) = &self.store else { return };
         // A demos.tf demo's files are kept within a budget (below); one half fetched is not.
         store.forget_older_than(STALE, |name| {
             let ours = [ROOM_PREFIX, DEMO_PREFIX, LIVE_PREFIX].iter().any(|p| name.starts_with(p));
-            ours && !is_kept_demo(name) && !live_demos::is_live_demo(name)
+            let running = name.strip_prefix(LIVE_PREFIX).and_then(|of| of.split('.').next()).is_some_and(|id| live.contains(id));
+            ours && !running && !is_kept_demo(name) && !live_demos::is_live_demo(name)
         });
         live_demos::sweep_live(&store.dir, live, LIVE_DEMO_KEPT);
         sweep_demos(&store.dir, DEMOS_KEPT, DEMOS_BUDGET, STALE);

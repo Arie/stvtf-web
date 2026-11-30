@@ -320,3 +320,20 @@ fn a_room_the_next_process_picked_up_is_saved_by_that_one_only() {
     let saved = after.get(&r.id, &sessions).expect("its files are the next process's").saved();
     assert_eq!((saved_at(&saved), saved.markers.values().map(Vec::len).sum::<usize>()), (600, 1));
 }
+
+#[test]
+fn the_sweep_leaves_the_recording_of_a_match_still_running() {
+    let dir = TempDir::new("sweep-recording");
+    let store = store(&dir);
+    std::fs::create_dir_all(&store.dir).unwrap();
+    let hours_ago = SystemTime::now() - Duration::from_hours(2);
+    for name in ["live-aaaa.gz", "live-aaaa.given", "live-bbbb.gz", "live-bbbb.given"] {
+        std::fs::write(store.dir.join(name), b"x").unwrap();
+        std::fs::File::options().write(true).open(store.dir.join(name)).unwrap().set_modified(hours_ago).unwrap();
+    }
+    Rooms::new(Some(store.clone()), None).sweep(&["aaaa".to_string()].into());
+    let mut left: Vec<String> =
+        std::fs::read_dir(&store.dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    left.sort();
+    assert_eq!(left, ["live-aaaa.given", "live-aaaa.gz"], "its watcher gave up hours ago, a page still on it");
+}

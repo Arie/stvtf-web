@@ -22,10 +22,10 @@ pub(super) const VOICE_ROUNDS: u64 = (super::voice::hold::SAVED_EVERY.as_millis(
 /// Rounds between sweeps of old files: five minutes.
 pub(super) const SWEEP_ROUNDS: u64 = 1200;
 
-/// The ids of the matches whose demos rooms can be relayed from: the sweep leaves them.
+/// The ids of the matches whose recordings and demos are in use: the sweep leaves them.
 pub(super) fn live_ids(matches: &Matches) -> std::collections::HashSet<String> {
     let Matches::Many(sessions) = matches else { return std::collections::HashSet::new() };
-    sessions.with_demos()
+    sessions.recorded()
 }
 
 /// What a process told to stop does before it exits.
