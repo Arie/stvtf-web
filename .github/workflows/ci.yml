@@ -21,11 +21,15 @@ env:
   # Warnings are allowed locally but fail CI.
   RUSTFLAGS: -D warnings
   RUSTDOCFLAGS: -D warnings
+  # The stvtf commit Cargo.lock was made against: the builds are --locked, so another commit's
+  # dependencies would fail them. Bumped with Cargo.lock (docs/development.md, Checks).
+  STVTF_REV: dc2423f019d6848dadaced84ad2f6d139f500d62
 
 # Each job runs its checks through script/test, which runs them all locally.
 # Cargo.toml depends on stvtf as `../stvtf`, so both repositories are checked out
-# side by side: $GITHUB_WORKSPACE/stvtf-web and $GITHUB_WORKSPACE/stvtf. Neither checkout
-# keeps its credentials: the build runs every dependency's build script, which could read them.
+# side by side: $GITHUB_WORKSPACE/stvtf-web and $GITHUB_WORKSPACE/stvtf (at STVTF_REV). Neither
+# checkout keeps its credentials: the build runs every dependency's build script, which could
+# read them.
 # Actions are pinned by commit; Dependabot bumps the SHA and the version comment together.
 defaults:
   run:
@@ -87,6 +91,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Arie/stvtf
+          ref: ${{ env.STVTF_REV }}
           path: stvtf
           ssh-key: ${{ secrets.STVMAP_DEPLOY_KEY }}
           persist-credentials: false
@@ -107,6 +112,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Arie/stvtf
+          ref: ${{ env.STVTF_REV }}
           path: stvtf
           ssh-key: ${{ secrets.STVMAP_DEPLOY_KEY }}
           persist-credentials: false
@@ -138,6 +144,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Arie/stvtf
+          ref: ${{ env.STVTF_REV }}
           path: stvtf
           ssh-key: ${{ secrets.STVMAP_DEPLOY_KEY }}
           persist-credentials: false
@@ -175,6 +182,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Arie/stvtf
+          ref: ${{ env.STVTF_REV }}
           path: stvtf
           ssh-key: ${{ secrets.STVMAP_DEPLOY_KEY }}
           persist-credentials: false

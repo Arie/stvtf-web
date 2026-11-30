@@ -31,6 +31,15 @@ CI (`.github/workflows/ci.yml`) runs `script/test` on every push to `main`, ever
 and weekly for advisories. It checks out `Arie/stvtf` beside this repository for the `../stvtf`
 dependency, with the deploy key in `STVMAP_DEPLOY_KEY`.
 
+CI builds against one stvtf commit, `STVTF_REV` in `ci.yml`, not stvtf's latest: `Cargo.lock`
+here lists stvtf's dependencies, so a newer stvtf with other dependencies would fail every build.
+To move to a newer stvtf, push it, then in one commit here:
+
+```
+git -C ../stvtf rev-parse HEAD     # put this in STVTF_REV in .github/workflows/ci.yml
+cargo check                        # updates Cargo.lock if stvtf's dependencies changed
+```
+
 Once per clone:
 
 - `ln -s ../../.githooks/pre-commit .git/hooks/pre-commit` runs `script/test` before each commit,
