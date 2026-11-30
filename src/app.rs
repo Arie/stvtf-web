@@ -42,6 +42,9 @@ pub(super) struct App {
     pub(super) keys: Option<Arc<super::web::token::Keys>>,
     /// The site in front: where people sign in.
     pub(super) home: Option<String>,
+    /// Whether a proxy is in front, whose `X-Forwarded-For` says who the visitor is
+    /// (`--behind-proxy`, `STVTF_BEHIND_PROXY=1`).
+    pub(super) proxied: bool,
     /// The leagues' names for a room's players.
     pub(super) leagues: super::leagues::Leagues,
     /// The cameras casters placed on maps.

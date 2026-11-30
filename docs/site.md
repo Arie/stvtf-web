@@ -1,7 +1,7 @@
 # Behind a site
 
 Behind a site like serveme.tf, which signs users in and decides what they may watch:
-`--public --base-path /live`, and `STVTF_TOKEN_KEY` (64 hex digits) shared with the site.
+`--public --behind-proxy --base-path /live`, and `STVTF_TOKEN_KEY` (64 hex digits) shared with the site.
 
 ## Tokens
 

@@ -1,7 +1,7 @@
 # Running
 
 ```
-stvtf-web [--public] [--max-matches 20] [--base-path /live] [--home URL] [--sessions DIR]
+stvtf-web [--public] [--behind-proxy] [--max-matches 20] [--base-path /live] [--home URL] [--sessions DIR]
           [--demo MATCH.jsonl[.gz]] [--demos DIR] [--listen 127.0.0.1:8080] [--hz 20]
           [--cache DIR] [--backpack DIR] [--no-warm] [--logs DIR]
           [--relay-ports 27100-27199 --relay-host HOST]          (rooms in TF2, see rooms.md)
@@ -37,6 +37,10 @@ Given `HOST:TVPORT`, it watches only that match, at `/`. `--replay` plays a save
 By Steam id (start link or signed in), else by address (IPv6 by /64): at most 4 matches, 2 rooms
 and 3 private playbacks. One more ends their oldest unwatched for 3 minutes (any private playback),
 or is refused. Streamers, admins and this machine have no limit.
+
+The address is whoever connected. Behind a proxy that is the proxy, so pass `--behind-proxy`
+(or set `STVTF_BEHIND_PROXY=1`): the address is then taken from the proxy's `X-Forwarded-For`.
+Only do so when nobody can reach the server except through the proxy.
 
 ## Sessions
 

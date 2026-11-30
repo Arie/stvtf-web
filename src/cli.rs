@@ -69,6 +69,9 @@ struct Cli {
     /// Refuse servers at private and internal addresses.
     #[arg(long)]
     public: bool,
+    /// A proxy is in front: visitors' addresses are its `X-Forwarded-For` (or `STVTF_BEHIND_PROXY=1`).
+    #[arg(long)]
+    behind_proxy: bool,
     /// Leave building the most played maps to their first viewers.
     #[arg(long)]
     no_warm: bool,
@@ -109,6 +112,8 @@ pub(crate) struct Options {
     pub(crate) logs: Option<PathBuf>,
     pub(crate) home: Option<String>,
     pub(crate) public: bool,
+    /// A proxy is in front, and says who the visitor is.
+    pub(crate) behind_proxy: bool,
     /// Leave building the most played maps to their first viewers.
     pub(crate) no_warm: bool,
     /// Rooms relayed to TF2 clients: on these ports, at this host.
@@ -151,6 +156,7 @@ impl Options {
             logs: cli.logs,
             home: cli.home,
             public: cli.public,
+            behind_proxy: cli.behind_proxy,
             no_warm: cli.no_warm,
             relays: cli.relay_host.zip(cli.relay_ports),
             relay_socket: cli.relay_socket,
@@ -248,6 +254,7 @@ mod tests {
         assert_eq!((defaults.listen.as_str(), defaults.max_matches, defaults.public), ("127.0.0.1:8080", 20, false));
         assert_eq!(options(&["--base-path", "/live/"]).unwrap().base_path, "/live");
         assert!(!defaults.no_warm && options(&["--no-warm"]).unwrap().no_warm);
+        assert!(!defaults.behind_proxy && options(&["--behind-proxy"]).unwrap().behind_proxy);
         let relayed = options(&["--relay-ports", "27100-27109", "--relay-host", "stv.tf"]).unwrap();
         assert_eq!(relayed.relays, Some(("stv.tf".to_string(), 27100..=27109)));
         assert!(defaults.relays.is_none());

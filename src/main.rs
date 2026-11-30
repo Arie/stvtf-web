@@ -68,6 +68,7 @@ fn main() -> Result<()> {
         cameras: start::cameras(&options, voice_key.as_deref()),
         keys,
         home: options.home.clone(),
+        proxied: options.behind_proxy || std::env::var("STVTF_BEHIND_PROXY").is_ok_and(|v| v == "1"),
         streams: Arc::default(),
         rooms: rooms::registry::Rooms::new(store, relays).with_maps(options.cache.clone()),
         voice: voice::VoiceSetup {

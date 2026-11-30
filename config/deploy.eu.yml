@@ -16,6 +16,9 @@ proxy:
 env:
   clear:
     STVTF_REGION: eu
+    # kamal-proxy is in front: visitors' addresses are its X-Forwarded-For. A variable, not an
+    # option, so an older image still starts on a rollback.
+    STVTF_BEHIND_PROXY: "1"
     STVTF_DISCORD_REDIRECT: https://stv.tf/voice/linked
   secret:
     - STVTF_TOKEN_KEY

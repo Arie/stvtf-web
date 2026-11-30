@@ -140,6 +140,7 @@ pub(crate) fn app(matches: Matches) -> TestApp {
         base: String::new(),
         keys: None,
         home: None,
+        proxied: false,
         leagues: leagues::Leagues::default(),
         cameras: cameras::Cameras::default(),
         streams: Arc::default(),

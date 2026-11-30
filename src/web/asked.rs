@@ -67,7 +67,7 @@ impl FromRequestParts<Shared> for Visit {
         Ok(Visit {
             app: app.clone(),
             who,
-            client: client_of(&forwarded(&all(&parts.headers, HeaderName::from_static("x-forwarded-for"))), peer),
+            client: client_of(app.proxied, &forwarded(&all(&parts.headers, HeaderName::from_static("x-forwarded-for"))), peer),
             path: parts.uri.path().to_string(),
             bearer: one(&parts.headers, header::AUTHORIZATION).and_then(|a| a.trim().strip_prefix("Bearer ")).map(|t| t.trim().to_string()),
             gzip: accepts.split(',').any(|e| e.split(';').next().is_some_and(|e| e.trim().eq_ignore_ascii_case("gzip"))),

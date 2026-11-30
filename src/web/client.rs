@@ -7,7 +7,8 @@ use super::token;
 use crate::matches::sessions;
 use crate::rooms::people::steam_key;
 
-/// Only a proxy on our own network (kamal-proxy) is believed about who the client is.
+/// Behind a proxy (`--behind-proxy`), only one on our own network (kamal-proxy) is believed about
+/// who the client is.
 pub(super) fn on_our_network(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         v4 @ IpAddr::V4(_) => !sessions::is_public(v4),
@@ -15,10 +16,15 @@ pub(super) fn on_our_network(ip: IpAddr) -> bool {
     }
 }
 
-/// Who is asking: walking `X-Forwarded-For` back from whoever connected, the first address that
-/// is neither ours nor Cloudflare's, as serveme does. Each hop wrote the one before it, so only
-/// a trusted hop's word is taken.
-pub(super) fn client_of(forwarded: &[IpAddr], peer: IpAddr) -> IpAddr {
+/// Who is asking. With no proxy in front (`proxied`), whoever connected: at a LAN every visitor
+/// has a private address, and none is to be believed about another. Behind one, walking
+/// `X-Forwarded-For` back from whoever connected, the first address that is neither ours nor
+/// Cloudflare's, as serveme does. Each hop wrote the one before it, so only a trusted hop's word
+/// is taken.
+pub(super) fn client_of(proxied: bool, forwarded: &[IpAddr], peer: IpAddr) -> IpAddr {
+    if !proxied {
+        return client_key(peer);
+    }
     let mut client = peer;
     for &hop in forwarded.iter().rev() {
         if !trusted(client) {

@@ -189,15 +189,16 @@ fn too_many_streams_are_refused_and_not_counted_as_viewers() {
 fn only_a_proxy_of_ours_is_believed_about_the_client() {
     let ip = |s: &str| s.parse::<IpAddr>().unwrap();
     let claimed = [ip("203.0.113.9")];
-    assert_eq!(client_of(&claimed, ip("172.18.0.2")), ip("203.0.113.9"));
-    assert_eq!(client_of(&claimed, ip("141.94.96.119")), ip("141.94.96.119"), "a stranger cannot choose whose streams count");
-    assert_eq!(client_of(&[], ip("172.18.0.2")), ip("172.18.0.2"));
+    assert_eq!(client_of(true, &claimed, ip("172.18.0.2")), ip("203.0.113.9"));
+    assert_eq!(client_of(true, &claimed, ip("141.94.96.119")), ip("141.94.96.119"), "a stranger cannot choose whose streams count");
+    assert_eq!(client_of(true, &[], ip("172.18.0.2")), ip("172.18.0.2"));
     // Visitor, Cloudflare, our proxy: the visitor, whatever they claimed before that.
     let via = [ip("10.0.0.1"), ip("81.2.69.160"), ip("162.158.1.2")];
-    assert_eq!(client_of(&via, ip("172.18.0.2")), ip("81.2.69.160"));
-    assert_eq!(client_of(&[ip("81.2.69.160"), ip("2a06:98c0::1")], ip("172.18.0.2")), ip("81.2.69.160"));
+    assert_eq!(client_of(true, &via, ip("172.18.0.2")), ip("81.2.69.160"));
+    assert_eq!(client_of(true, &[ip("81.2.69.160"), ip("2a06:98c0::1")], ip("172.18.0.2")), ip("81.2.69.160"));
     // Straight to our proxy, claiming to be Cloudflare: themselves.
-    assert_eq!(client_of(&[ip("81.2.69.160"), ip("162.158.1.2"), ip("89.160.20.112")], ip("172.18.0.2")), ip("89.160.20.112"));
+    assert_eq!(client_of(true, &[ip("81.2.69.160"), ip("162.158.1.2"), ip("89.160.20.112")], ip("172.18.0.2")), ip("89.160.20.112"));
+    assert_eq!(client_of(false, &claimed, ip("172.18.0.2")), ip("172.18.0.2"), "nobody is believed where no proxy is in front");
     assert!(is_cloudflare(ip("104.27.255.255")) && !is_cloudflare(ip("104.28.0.0")));
     assert!(is_cloudflare(ip("::ffff:173.245.63.1")) && !is_cloudflare(ip("2a06:98c8::")));
 }
@@ -214,7 +215,10 @@ fn forwarded_addresses_are_read_in_order() {
 
 #[test]
 fn streams_behind_a_proxy_are_capped_per_forwarded_client() {
-    let (app, hub) = one_match();
+    let hub = SharedHub::default();
+    let mut app = app(Matches::One(hub.clone()));
+    app.proxied = true;
+    let app = app.shared();
     let full: IpAddr = "203.0.113.9".parse().unwrap();
     let _open: Vec<_> = (0..MAX_STREAMS_PER_CLIENT).map(|_| app.stream_slot(full).unwrap()).collect();
     let mut refused = EventStream::open(&app, "GET /events HTTP/1.1\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n");
@@ -222,4 +226,19 @@ fn streams_behind_a_proxy_are_capped_per_forwarded_client() {
     let mut other = EventStream::open(&app, "GET /events HTTP/1.1\r\nX-Forwarded-For: 203.0.113.10\r\n\r\n");
     other.read_to("retry:");
     other.close(&hub);
+}
+
+/// At a LAN everyone has a private address: none of them is a proxy unless the server is told so.
+#[test]
+fn x_forwarded_for_counts_only_behind_a_proxy() {
+    let claimed: IpAddr = "203.0.113.9".parse().unwrap();
+    let asks = "GET /events HTTP/1.1\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n";
+    for (proxied, answer) in [(false, "HTTP/1.1 200"), (true, "HTTP/1.1 429")] {
+        let mut one = app(Matches::One(SharedHub::default()));
+        one.proxied = proxied;
+        let one = one.shared();
+        let _open: Vec<_> = (0..MAX_STREAMS_PER_CLIENT).map(|_| one.stream_slot(claimed).unwrap()).collect();
+        let said = EventStream::open(&one, asks).read_to("HTTP/1.1");
+        assert!(said.starts_with(answer), "proxied {proxied}: {said}");
+    }
 }
