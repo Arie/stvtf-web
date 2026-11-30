@@ -1,18 +1,12 @@
 // A room (/r/<id>/): its playback bar, which its admins drive and everyone else watches; and
 // on a match's own page, the button that opens a room on it.
-import { $, OVERLAY, canvas, setClockRate, state } from "../core/core.js";
+import { $, OVERLAY, canvas, state } from "../core/core.js";
 import { EMBEDDED } from "../embed/embed.js";
 import { clock, moment, playbar } from "./playbar.js";
+import { ownPlayback } from "./own.js";
 import { env } from "../core/env.js";
 import { setAutoZoom, setFollow } from "../core/input.js";
-import {
-  EVENTS_URL,
-  followDropListeners,
-  openStream,
-  playbackListeners,
-  streamParams,
-  viewListeners,
-} from "../core/stream.js";
+import { followDropListeners, playbackListeners, streamParams, viewListeners } from "../core/stream.js";
 import { drawOwn, mapMovedListeners, markerFull, trimOwn } from "./telestrator.js";
 import { NOTE_MS, arcTool, circleTool, lightTool, note, worldAt } from "./tools.js";
 import { noteKey, noteTool } from "./notes.js";
@@ -301,42 +295,8 @@ function watchBar() {
 }
 
 /** @typedef {ReturnType<typeof playbar>} Playbar */
-/** @typedef {{ send: (c: import("./playbar.js").Control) => Promise<unknown>; back: () => void; active: () => boolean }} OwnPlayback */
+/** @typedef {import("./own.js").OwnPlayback} OwnPlayback */
 /** @typedef {{ at: number | null; map: number | null }} Link A moment to watch from, until taken. */
-
-// A viewer's own playback of the match, started by their first control and theirs until they go
-// back to the shared one.
-/** @param {Playbar} bar @param {() => void} toShared @returns {OwnPlayback} */
-function ownPlayback(bar, toShared) {
-  /** @type {URL | null} */
-  let page = null;
-  /** @type {Promise<unknown> | null} */
-  let starting = null;
-  /** @param {import("./playbar.js").Control} c */
-  const send = async c => {
-    if (starting) await starting;
-    if (page) return post("control", c, page);
-    const now = bar.state();
-    const body = { at: c.seek ?? Math.round(bar.at()), speed: c.speed ?? now.speed, paused: c.paused ?? now.paused };
-    starting = post("rewind", body)
-      .then(r => (r.ok ? r.json() : null))
-      .then(r => {
-        if (!r) return;
-        page = new URL(r.page, location.origin);
-        openStream(new URL("events?overlay=1", page).href);
-      })
-      .catch(() => {})
-      .finally(() => (starting = null));
-    return starting;
-  };
-  const back = () => {
-    page = null;
-    setClockRate(1);
-    openStream(EVENTS_URL);
-    toShared();
-  };
-  return { send, back, active: () => page != null };
-}
 
 // Follows the shared playback while this viewer watches along. With a moment `link`ed, the bar is
 // put there instead (so a live match's timeline shows no further) and the viewer gets a playback of
