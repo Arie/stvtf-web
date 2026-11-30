@@ -30,6 +30,8 @@ done
 [[ ${#regions[@]} -eq 0 ]] && regions=(eu na au sea)
 
 version=${VERSION:-$(git rev-parse --short=12 HEAD)_stvtf_$(git -C ../stvtf rev-parse --short=12 HEAD)}
+# Kamal works the version out again at every run: a commit meanwhile would change it.
+export VERSION=$version
 # The paths in this repository that the relay process is built from. All of stvtf counts.
 relay_paths=(src/relays src/main.rs src/cli.rs src/log.rs src/report.rs src/matches/sessions/ids.rs Cargo.toml Cargo.lock Dockerfile)
 

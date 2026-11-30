@@ -20,6 +20,8 @@ regions=("$@")
 [[ ${#regions[@]} -eq 0 ]] && regions=(eu na au sea)
 
 version=${VERSION:-$(git rev-parse --short=12 HEAD)_stvtf_$(git -C ../stvtf rev-parse --short=12 HEAD)}
+# Kamal works the version out again at every run: a commit meanwhile would change it.
+export VERSION=$version
 
 # `kamal deploy` fails when its image prune does, which happens while the relay uses an older
 # image. The deploy itself succeeded if the app runs this version.
