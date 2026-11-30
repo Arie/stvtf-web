@@ -241,8 +241,10 @@ pub(super) fn start(v: &Visit, sessions: &Sessions, token: &str) -> Result<Arc<S
 }
 
 /// Display options a start link can carry over to the page.
-pub(super) const VIEW_OPTIONS: [&str; 26] = [
+pub(super) const VIEW_OPTIONS: [&str; 28] = [
     "names",
+    "facing",
+    "numbers",
     "score",
     "panel",
     "rotate",

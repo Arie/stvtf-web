@@ -14,6 +14,8 @@ const cors = /** @param {URL} url */ url => {
 const OPTIONS = [
   "side",
   "names",
+  "facing",
+  "numbers",
   "score",
   "panel",
   "rotate",
