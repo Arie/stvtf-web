@@ -1,5 +1,8 @@
 # Development
 
+Clone [stvtf](https://github.com/Arie/stvtf) next to this repository: `Cargo.toml` depends on it
+as `../stvtf`, and nothing builds without it.
+
 ## Checks
 
 `rust-toolchain.toml` picks the latest stable (as do CI and Docker); `rustup update` now and then.
@@ -125,7 +128,7 @@ npm run test:browser    # after cargo build and `npx playwright-core install --o
   - `embed/embed.js`: talks to an embedding page.
 - `types/`: stream lines and page state as `.d.ts`, for tsc only.
 - `script/test`: every check. `bin/build`, `bin/deploy`, `bin/relays`: the image and the relays,
-  see [deploy](deploy.md).
+  see [deploy](deploy.md). `bin/relay-swap`: what `bin/relays` runs on a host.
 
 ## Map backgrounds
 

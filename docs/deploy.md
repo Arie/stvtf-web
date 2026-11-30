@@ -12,6 +12,78 @@
 The registry is ghcr.io, with the classic token in `~/.config/stvtf/ghcr.token`, scope
 `write:packages` only, because Kamal leaves the login on every host.
 
+Every Kamal command needs a region: `-d eu`, `-d na`, `-d au` or `-d sea`.
+
+## Versions
+
+An image is tagged with both commits it was built from: `<stvtf-web commit>_stvtf_<stvtf commit>`,
+12 characters each. `bin/deploy` and `bin/relays` work out the same tag from the two checkouts,
+so right after `bin/build` they find the image by themselves.
+
+Set `VERSION` to deploy any other image:
+
+```
+VERSION=8a63a345b456_stvtf_dc2423f019d6 bin/deploy eu
+```
+
+You need it when:
+
+- either checkout has uncommitted changes. `bin/build` then adds `_uncommitted_` and a random
+  part to the tag, and the other two scripts refuse to guess it. The tag is in `bin/build`'s
+  output, on the line that names `ghcr.io/arie/stvtf:`.
+- a commit may land in either checkout between the build and the deploy. Note the tag after the
+  build and pass it to both scripts.
+- you roll back.
+
+What runs now: `kamal app version -d eu` for the site, `kamal accessory details relay -d eu` for
+the relays (the tag is in the image name).
+
+## Rolling back
+
+Deploy the older tag again. The image is still in the registry.
+
+```
+VERSION=<older tag> bin/deploy [REGION...]
+VERSION=<older tag> bin/relays [REGION...]   # only if the relays changed too
+```
+
+`bin/relays` leaves a region whose relays already run that code. Relays older than the hand-over
+(see [Relays](#relays)) drop their TF2 clients when they stop.
+
+## A new region
+
+On the machine you deploy from:
+
+- this repository and [stvtf](https://github.com/Arie/stvtf) side by side (`../stvtf`): the
+  image is built from both;
+- Docker, and Kamal (`gem install kamal`, needs Ruby);
+- the key `~/.ssh/id_kamal`;
+- in `~/.config/stvtf/`: `ghcr.token` and `token.key`, and if used `voice.key`,
+  `discord-client.id`, `discord-client.secret` and `sentry.dsn` (`.kamal/secrets-common` says
+  what each is).
+
+On the host:
+
+- Docker, and a user `kamal` who may run it and accepts that key;
+- serveme.tf's kamal-proxy, which stv.tf shares;
+- the relays' UDP ports open in the firewall: 28100-28119 (28100-28103 in au).
+
+In `config/deploy.<region>.yml` (copy another region's): `--relay-host` is a name that reaches
+the host directly. A name that goes through Cloudflare does not work, because Cloudflare passes
+no UDP.
+
+Then, in this order:
+
+```
+bin/build
+bin/deploy REGION    # first: it makes the /data volume, owned by the app's user
+bin/relays REGION    # boots the relays
+```
+
+After that copy in `demo.jsonl.gz` (`config/deploy.yml`, volumes) and the rendered overviews
+([Docker](#docker)). Not before the first deploy: a volume made by another container belongs to
+root, and the app cannot write to it.
+
 ## Voice from Discord
 
 Every region takes voice from the voice bot (its own repository, `stvtf-voice-bot`, with a Kamal
@@ -51,8 +123,9 @@ these files leaves them be.
 
 ## Logs
 
-What the app and the relays say of themselves is on the containers' own logs (`kamal app logs`,
-`kamal accessory logs relay`), which go with the container at the next deploy, and with
+What the app and the relays say of themselves is on the containers' own logs
+(`kamal app logs -d REGION`, or `kamal logs -d REGION` to follow them, and
+`kamal accessory logs relay -d REGION`), which go with the container at the next deploy, and with
 `--logs /data/logs` (every region has it) in files there too: `web.<date>.log` and
 `relay.<date>.log`, a new one each day (UTC) and a week of them kept, each line with its time.
 `RUST_LOG` says how much is said (default `info`; `RUST_LOG=info,tower_http=debug` adds a line
@@ -99,6 +172,12 @@ time.
 
 `bin/relays` leaves a region whose relays run that code already, and one whose relays are of a
 version before handovers (their clients would drop): `--now` restarts those too.
+
+When the new relays cannot start (no image on the host, or they stop before they are ready),
+`bin/relays` leaves the running ones and fails. After a change to the relay's settings in
+`config/` it restarts them with `kamal accessory reboot`, which stops the old ones first and takes
+some seconds longer. It cannot see a changed secret: run
+`kamal accessory reboot relay -d REGION` yourself then.
 
 A change to how rooms move between maps needs both, and the relays go first (`bin/relays`, then
 `bin/deploy`): a new relay works with the old app, but a new app with an old relay shows TF2 the

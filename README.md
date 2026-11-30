@@ -4,6 +4,8 @@ The server behind [stv.tf](https://stv.tf): a live top-down view of a TF2 match 
 It links [stvtf](https://github.com/Arie/stvtf) as a library: one SourceTV connection per match, fanned out to any
 number of browsers over Server-Sent Events.
 
+Clone stvtf next to this repository first: the build reads it from `../stvtf`.
+
 ```
 cargo build --release
 ./target/release/stvtf-web                     # paste connect strings at http://127.0.0.1:8080/
