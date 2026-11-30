@@ -133,6 +133,7 @@ impl std::ops::DerefMut for TestApp {
 pub(crate) fn app(matches: Matches) -> TestApp {
     TestApp(Arc::new(App {
         matches,
+        linger: Duration::from_mins(3),
         cache: PathBuf::from("unused"),
         offline: false,
         backpack: PathBuf::from("unused"),

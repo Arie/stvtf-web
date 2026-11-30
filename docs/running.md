@@ -1,7 +1,8 @@
 # Running
 
 ```
-stvtf-web [--public] [--behind-proxy] [--max-matches 20] [--base-path /live] [--home URL] [--sessions DIR]
+stvtf-web [--public] [--behind-proxy] [--max-matches 20] [--linger 3] [--base-path /live] [--home URL]
+          [--sessions DIR]
           [--demo MATCH.jsonl[.gz]] [--demos DIR] [--listen 127.0.0.1:8080] [--hz 20]
           [--cache DIR] [--backpack DIR] [--no-warm] [--offline] [--logs DIR]
           [--relay-ports 27100-27199 --relay-host HOST]          (rooms in TF2, see rooms.md)
@@ -27,7 +28,11 @@ Given `HOST:TVPORT`, it watches only that match, at `/`. `--replay` plays a save
 `stvtf connect` output at recorded speed, for working on the page.
 
 - A match nobody watched for 3 minutes is disconnected, unless it is being played (2+ players on
-  teams, data in the last minute): then it stays, recorded, for up to 6 hours.
+  teams, data in the last minute): then it stays, recorded, for up to 6 hours. `--linger MINUTES`
+  changes the 3 minutes.
+- A server watched again after its match was disconnected gets a new link. To keep a server's
+  link, and an overlay's address in OBS, for a whole event, pass a long `--linger`, like
+  `--linger 1440` for a day. `--sessions` keeps the links across restarts.
 - `--max-matches` caps matches at once; when full, the one unwatched longest (3 minutes at least)
   makes room.
 - `--public` refuses private and internal addresses.

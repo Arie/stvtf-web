@@ -2,6 +2,7 @@
 
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Result, bail};
 use clap::Parser;
@@ -49,6 +50,9 @@ struct Cli {
     /// How many matches at once.
     #[arg(long, default_value_t = 20)]
     max_matches: usize,
+    /// Minutes a match nobody watches stays, and keeps its link.
+    #[arg(long, value_name = "MINUTES", default_value_t = 3)]
+    linger: u64,
     /// Where a proxy serves us, like `/live`.
     #[arg(long, value_name = "PATH", default_value = "", value_parser = base_path)]
     base_path: String,
@@ -108,6 +112,8 @@ pub(crate) struct Options {
     pub(crate) backpack: PathBuf,
     pub(crate) replay: Option<PathBuf>,
     pub(crate) max_matches: usize,
+    /// How long a match nobody watches keeps its `SourceTV` connection, and so its link.
+    pub(crate) linger: Duration,
     /// Where a proxy serves us, like `/live`, without a trailing `/`; empty at the root.
     pub(crate) base_path: String,
     pub(crate) demo: Option<PathBuf>,
@@ -156,6 +162,7 @@ impl Options {
             backpack: cli.backpack,
             replay: cli.replay,
             max_matches: cli.max_matches,
+            linger: Duration::from_mins(cli.linger),
             base_path: cli.base_path,
             demo: cli.demo,
             demos: cli.demos,
@@ -262,6 +269,7 @@ mod tests {
         assert_eq!((defaults.listen.as_str(), defaults.max_matches, defaults.public), ("127.0.0.1:8080", 20, false));
         assert_eq!(options(&["--base-path", "/live/"]).unwrap().base_path, "/live");
         assert!(!defaults.no_warm && options(&["--no-warm"]).unwrap().no_warm);
+        assert_eq!((defaults.linger, options(&["--linger", "720"]).unwrap().linger), (Duration::from_mins(3), Duration::from_hours(12)));
         assert!(!defaults.offline && options(&["--offline"]).unwrap().offline);
         assert!(!defaults.behind_proxy && options(&["--behind-proxy"]).unwrap().behind_proxy);
         let relayed = options(&["--relay-ports", "27100-27109", "--relay-host", "stv.tf"]).unwrap();

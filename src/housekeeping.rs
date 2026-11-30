@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use super::app::{App, LINGER, Matches, ROOM_LINGER};
+use super::app::{App, Matches, ROOM_LINGER};
 use super::matches::sessions::Sessions;
 
 /// How often the sessions and rooms are reaped: one housekeeping round.
@@ -50,7 +50,7 @@ pub(super) fn keep_house(app: Arc<App>, stop: &'static AtomicBool) -> std::threa
                 stop_cleanly(&app, sessions);
                 return;
             }
-            sessions.reap(LINGER);
+            sessions.reap(app.linger);
             app.rooms.reap(ROOM_LINGER);
             // What a deploy's next container picks up, feed included.
             if round % PERSIST_ROUNDS == 0 {

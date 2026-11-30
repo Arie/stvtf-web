@@ -23,7 +23,7 @@ mod web;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use stvtf::watch;
 
 use self::app::{App, Matches};
@@ -49,16 +49,12 @@ fn main() -> Result<()> {
     let console_prompt = keys.is_none() && std::io::IsTerminal::is_terminal(&std::io::stdin());
     let matches = matches(&options, keys.as_ref(), &STOP)?;
     let store = if let Matches::Many(sessions) = &matches { sessions.store.clone() } else { None };
-    let relays = match (&options.relays, &options.relay_socket) {
-        (Some(_), _) | (_, Some(_)) if store.is_none() => bail!("cannot relay rooms without --sessions"),
-        (Some((host, ports)), _) => Some(Arc::new(relays::pool::Pool::Local(relays::pool::Relays::new(host, ports.clone())))),
-        (None, Some(socket)) => Some(Arc::new(relays::pool::Pool::Remote(relays::daemon::Remote::new(socket)))),
-        (None, None) => None,
-    };
+    let relays = start::relays(&options, store.is_some())?;
     let voice_key = std::env::var("STVTF_VOICE_KEY").ok().filter(|k| !k.is_empty());
     let voice_who = who_is_who(&options, keys.as_ref(), voice_key.as_deref());
     let app = Arc::new(App {
         matches,
+        linger: options.linger,
         cache: options.cache.clone(),
         offline: options.offline,
         backpack: options.backpack.clone(),

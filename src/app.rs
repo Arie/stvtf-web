@@ -12,9 +12,6 @@ use crate::matches::hub::SharedHub;
 use crate::matches::sessions::Sessions;
 use crate::web::MAX_STREAMS_PER_CLIENT;
 
-/// How long a match nobody watches keeps its `SourceTV` connection.
-pub(super) const LINGER: Duration = Duration::from_secs(180);
-
 /// A room ends this long after its last viewer left: a reload does not end it.
 pub(super) const ROOM_LINGER: Duration = Duration::from_secs(60);
 
@@ -31,6 +28,8 @@ pub(super) enum Matches {
 
 pub(super) struct App {
     pub(super) matches: Matches,
+    /// How long a match nobody watches keeps its `SourceTV` connection (`--linger`).
+    pub(super) linger: Duration,
     pub(super) cache: PathBuf,
     /// Fetch no maps or overviews: only what the cache has (`--offline`).
     pub(super) offline: bool,

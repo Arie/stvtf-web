@@ -13,6 +13,7 @@ use crate::maps::cache::{MapFrom, demostf_maps, map_geometry_gzip, overview, war
 use crate::matches::hub::{SharedHub, watch_into};
 use crate::matches::replay::replay;
 use crate::matches::sessions::Sessions;
+use crate::relays::pool::{Pool, Relays};
 
 /// Fetches demos.tf's overviews and builds the most played maps, so their first viewer does not
 /// wait.
@@ -171,6 +172,17 @@ pub(super) fn leagues(options: &Options, keys: Option<&Arc<super::web::token::Ke
     )
 }
 
+/// The rooms' relays the options ask for: here, or in the relay process. They play what a store
+/// keeps (`stored`).
+pub(super) fn relays(options: &Options, stored: bool) -> Result<Option<Arc<Pool>>> {
+    Ok(match (&options.relays, &options.relay_socket) {
+        (Some(_), _) | (_, Some(_)) if !stored => anyhow::bail!("cannot relay rooms without --sessions"),
+        (Some((host, ports)), _) => Some(Arc::new(Pool::Local(Relays::new(host, ports.clone())))),
+        (None, Some(socket)) => Some(Arc::new(Pool::Remote(super::relays::daemon::Remote::new(socket)))),
+        (None, None) => None,
+    })
+}
+
 /// Logs to stderr and, with `--logs`, to files per process.
 pub(super) fn keep_log(options: &Options) {
     super::log::start(options.logs.as_deref(), if options.relay_daemon.is_some() { "relay" } else { "web" });
@@ -185,7 +197,7 @@ pub(super) fn relay_process(options: &Options, stop: &'static AtomicBool) -> Opt
     }
     let (Some(socket), Some((host, ports))) = (&options.relay_daemon, &options.relays) else { return None };
     tracing::info!("relays on {host}, ports {}-{}", ports.start(), ports.end());
-    Some(super::relays::daemon::serve(socket, &super::relays::pool::Relays::new(host, ports.clone()), super::relays::daemon::LEASE, stop))
+    Some(super::relays::daemon::serve(socket, &Relays::new(host, ports.clone()), super::relays::daemon::LEASE, stop))
 }
 
 /// Serves until stopped, then lets `keeper` save for the next process.
