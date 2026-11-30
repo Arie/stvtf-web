@@ -20,8 +20,9 @@ use std::sync::Mutex;
 use anyhow::{Context, Result, bail};
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::StatusCode;
+use axum::http::request::Parts;
 use axum::response::{IntoResponse, Redirect, Response};
 
 use super::asked::{Visit, answer};
@@ -86,11 +87,33 @@ pub(super) struct At {
     at: Option<String>,
 }
 
+/// A part's upload, known before its body is read: one who may not upload, or a part of no upload
+/// under way, is refused unread.
+pub(super) struct Part {
+    v: Visit,
+    id: String,
+}
+
+impl FromRequestParts<Shared> for Part {
+    type Rejection = Early;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, Early> {
+        let v = Visit::from_request_parts(parts, app).await.map_err(IntoResponse::into_response)?;
+        let Path(id) = Path::<String>::from_request_parts(parts, app).await.map_err(IntoResponse::into_response)?;
+        let (store, _) = uploading(&v)?;
+        let path = store.dir.join(part_name(upload_id(&id)?));
+        if !tokio::task::spawn_blocking(move || path.exists()).await.unwrap_or(false) {
+            return Err((StatusCode::NOT_FOUND, "No such upload").into_response().into());
+        }
+        Ok(Part { v, id })
+    }
+}
+
 /// `PUT /upload/<id>`.
-pub(super) async fn part(v: Visit, Path(id): Path<String>, Query(at): Query<At>, body: Bytes) -> Answered {
+pub(super) async fn part(Part { v, id }: Part, Query(at): Query<At>, body: Bytes) -> Answered {
     answer(move || {
         let (store, _) = uploading(&v)?;
-        put_part(at.at.as_deref().and_then(|a| a.parse().ok()), &body, store, upload_id(&id)?)
+        put_part(at.at.as_deref().and_then(|a| a.parse().ok()), &body, store, &id)
     })
     .await
 }

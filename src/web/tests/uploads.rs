@@ -123,6 +123,21 @@ fn what_is_no_tf2_demo_or_too_big_or_from_nobody_signed_in_is_refused() {
 }
 
 #[test]
+fn a_part_from_nobody_signed_in_or_of_no_upload_is_refused_before_its_body_is_read() {
+    let (mut app, _dir) = upload_app();
+    // The body announced never comes: an answer means it was not waited for.
+    let unsent = |app: &TestApp| {
+        let id = "ab".repeat(16);
+        request_to(app, format!("PUT /upload/{id}?at=0 HTTP/1.1\r\nContent-Length: 1000\r\n\r\n").as_bytes()).1
+    };
+    let unknown = unsent(&app);
+    assert!(unknown.starts_with("HTTP/1.1 404"), "{unknown}");
+    app.keys = Some(Arc::new(token::Keys::from_hex(&"42".repeat(32)).unwrap()));
+    let refused = unsent(&app);
+    assert!(refused.starts_with("HTTP/1.1 403") && refused.contains("Sign in first"), "{refused}");
+}
+
+#[test]
 fn beginning_another_upload_drops_the_one_under_way() {
     let dir = TempDir::new("uploads-under-way");
     let store = sessions::Store { dir: dir.to_path_buf(), keys: None };
