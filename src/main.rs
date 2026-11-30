@@ -46,6 +46,7 @@ fn main() -> Result<()> {
         return served;
     }
     let keys = std::env::var("STVTF_TOKEN_KEY").ok().map(|k| web::token::Keys::from_hex(&k).map(Arc::new)).transpose()?;
+    let admin_key = start::admin_key(keys.is_some())?;
     let console_prompt = keys.is_none() && std::io::IsTerminal::is_terminal(&std::io::stdin());
     let matches = matches(&options, keys.as_ref(), &STOP)?;
     let store = if let Matches::Many(sessions) = &matches { sessions.store.clone() } else { None };
@@ -63,7 +64,9 @@ fn main() -> Result<()> {
         base: options.base_path.clone(),
         leagues: start::leagues(&options, keys.as_ref()),
         cameras: start::cameras(&options, voice_key.as_deref()),
-        keys,
+        // No site's key: one made up now seals the cookie of whoever has the organiser's.
+        keys: if admin_key.is_some() { Some(Arc::new(web::token::Keys::random())) } else { keys },
+        admin_key,
         home: options.home.clone(),
         proxied: options.behind_proxy || std::env::var("STVTF_BEHIND_PROXY").is_ok_and(|v| v == "1"),
         streams: Arc::default(),

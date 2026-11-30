@@ -172,6 +172,15 @@ pub(super) fn leagues(options: &Options, keys: Option<&Arc<super::web::token::Ke
     )
 }
 
+/// The organiser's key (`STVTF_ADMIN_KEY`): only where no site signs people in (`site_keyed`).
+pub(super) fn admin_key(site_keyed: bool) -> Result<Option<String>> {
+    let key = std::env::var("STVTF_ADMIN_KEY").ok().filter(|k| !k.is_empty());
+    if site_keyed && key.is_some() {
+        anyhow::bail!("cannot use STVTF_ADMIN_KEY with STVTF_TOKEN_KEY: the site signs people in");
+    }
+    Ok(key)
+}
+
 /// The rooms' relays the options ask for: here, or in the relay process. They play what a store
 /// keeps (`stored`).
 pub(super) fn relays(options: &Options, stored: bool) -> Result<Option<Arc<Pool>>> {

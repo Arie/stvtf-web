@@ -162,7 +162,9 @@ pub(super) fn post(app: &TestApp, path: &str, cookie: &str, body: &str) -> Strin
     // As a page sends it: JSON, a form, or nothing.
     let ctype = match body {
         "" => String::new(),
-        form if path == "/watch" && !form.starts_with('{') => "Content-Type: application/x-www-form-urlencoded\r\n".into(),
+        form if ["/watch", "/admin"].contains(&path) && !form.starts_with('{') => {
+            "Content-Type: application/x-www-form-urlencoded\r\n".into()
+        }
         _ => "Content-Type: application/json\r\n".into(),
     };
     let send = format!("POST {path} HTTP/1.1\r\nCookie: {cookie}\r\n{ctype}Content-Length: {}\r\n\r\n{body}", body.len());

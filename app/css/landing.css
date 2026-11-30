@@ -85,7 +85,7 @@ progress {
   margin-top: 12px;
   accent-color: var(--blue);
 }
-.signin {
+a.signin {
   display: inline-block;
   padding: 10px 18px;
   border-radius: 6px;

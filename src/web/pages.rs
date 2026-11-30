@@ -28,6 +28,8 @@ pub(super) struct Front<'a> {
     base: &'a str,
     version: &'static str,
     signed: bool,
+    /// Whether signing in is with the organiser's key.
+    keyed: bool,
     max: u64,
     error: &'a str,
     yours: Vec<Yours>,
@@ -104,7 +106,8 @@ pub(super) fn viewer(app: &App) -> Response {
 }
 
 pub(super) fn front(app: &App, signed: bool, error: &str, yours: Vec<Yours>) -> Response {
-    page(&Front { base: &app.base, version: app_version(), signed, max: super::upload::MAX_DEMO >> 20, error, yours })
+    let (keyed, max) = (app.admin_key.is_some(), super::upload::MAX_DEMO >> 20);
+    page(&Front { base: &app.base, version: app_version(), signed, keyed, max, error, yours })
 }
 
 pub(super) fn bots(app: &App) -> Response {

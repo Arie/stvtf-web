@@ -141,6 +141,7 @@ pub(crate) fn app(matches: Matches) -> TestApp {
         overviews: Mutex::new(()),
         base: String::new(),
         keys: None,
+        admin_key: None,
         home: None,
         proxied: false,
         leagues: leagues::Leagues::default(),

@@ -130,6 +130,7 @@ pub(super) fn routes(app: &App) -> (Routes, Routes) {
         .route("/signin", get(signin))
         .route("/signed_in", get(signed_in))
         .route("/signout", post(signout))
+        .route("/admin", post(admin))
         .route("/voice/link", get(voice::link))
         .route("/voice/linked", get(voice::linked))
         .route("/voice/who", get(voice::who))
@@ -260,6 +261,27 @@ async fn signed_in(State(app): State<Shared>, cookies: CookieJar, Query(mut back
         }
         Err(e) => (StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
     }
+}
+
+/// The organiser's form on the front page.
+#[derive(Deserialize)]
+struct AdminKey {
+    #[serde(default)]
+    key: String,
+}
+
+/// `POST /admin`: signs in whoever has the organiser's key (`STVTF_ADMIN_KEY`), as a streamer.
+async fn admin(v: Visit, Form(form): Form<AdminKey>) -> Answered {
+    answer(move || {
+        let (Some(keys), Some(key)) = (&v.app.keys, &v.app.admin_key) else { return Ok(StatusCode::NOT_FOUND.into_response()) };
+        if !voice::is_key(key, Some(&form.key)) {
+            return Ok(pages::with(StatusCode::FORBIDDEN, landing(&v, v.sessions()?, "Wrong key")));
+        }
+        let organiser = token::User { uid: "organiser".into(), name: "Organiser".into(), streamer: true };
+        let cookie = set_cookie(&v.app, USER_COOKIE, &keys.keep(&organiser, unix_now()), token::SIGNED_IN_FOR);
+        Ok(back_with(&v.app, &Back::default(), cookie))
+    })
+    .await
 }
 
 /// `POST /signout`.

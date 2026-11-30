@@ -40,8 +40,13 @@ pub(super) struct App {
     pub(super) overviews: Mutex<()>,
     /// Where a proxy serves us, like `/live`; empty at the root.
     pub(super) base: String,
-    /// When set, matches start only from tokens a site in front of us made.
+    /// When set, matches start only from tokens a site in front of us made, or for whoever
+    /// signed in. With `admin_key` they are made up at the start: no token opens with them, and
+    /// they seal only the cookie of whoever signed in with that key.
     pub(super) keys: Option<Arc<super::web::token::Keys>>,
+    /// The organiser's key (`STVTF_ADMIN_KEY`), where no site signs people in: who has it is
+    /// signed in as a streamer, and the rest only watch.
+    pub(super) admin_key: Option<String>,
     /// The site in front: where people sign in.
     pub(super) home: Option<String>,
     /// Whether a proxy is in front, whose `X-Forwarded-For` says who the visitor is

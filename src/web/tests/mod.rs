@@ -1,3 +1,4 @@
+mod admin_key;
 mod comms;
 mod files;
 mod harness;

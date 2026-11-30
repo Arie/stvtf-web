@@ -101,6 +101,11 @@ impl Keys {
         Ok(Keys { cipher, used: Mutex::default() })
     }
 
+    /// A key made up now, that nobody else has.
+    pub fn random() -> Self {
+        Keys { cipher: Aes256Gcm::new(&Aes256Gcm::generate_key(&mut OsRng)), used: Mutex::default() }
+    }
+
     /// 12-byte random nonce | ciphertext | tag, the layout of the tokens.
     pub fn seal(&self, plain: &[u8]) -> Vec<u8> {
         let nonce = Aes256Gcm::generate_nonce(&mut OsRng);

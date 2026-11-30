@@ -26,7 +26,14 @@
     <input type="file" accept=".dem,.zip,.gz" required>
     <button>Upload</button>
   </form>
+  {%- if keyed %}
+  <form class="signin" method="post" action="admin" hidden>
+    <input type="password" name="key" placeholder="Organiser key" required autocomplete="off">
+    <button>Sign in</button>
+  </form>
+  {%- else %}
   <a class="signin" href="signin?return={{ base }}/" hidden>Sign in with serveme</a>
+  {%- endif %}
   <progress max="1" value="0" hidden></progress>
   <div class="error">{{ error }}</div>
   {%- if !yours.is_empty() %}

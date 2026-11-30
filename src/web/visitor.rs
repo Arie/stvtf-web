@@ -12,14 +12,14 @@ use crate::matches::sessions;
 const GUEST_FOR: std::time::Duration = std::time::Duration::from_hours(365 * 24);
 
 /// A `Set-Cookie` for `name`, lasting `seconds`: only for us, never to scripts, and over HTTPS
-/// when a site is in front.
+/// when a site is in front (with an organiser's key there is none: a LAN's plain http).
 pub(super) fn set_cookie(app: &App, name: &str, value: &str, seconds: u64) -> String {
     Cookie::build((name, value))
         .path(format!("{}/", app.base))
         .max_age(Duration::seconds(i64::try_from(seconds).unwrap_or(i64::MAX)))
         .http_only(true)
         .same_site(SameSite::Lax)
-        .secure(app.keys.is_some())
+        .secure(app.keys.is_some() && app.admin_key.is_none())
         .build()
         .to_string()
 }

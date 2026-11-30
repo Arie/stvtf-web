@@ -54,7 +54,7 @@ if (main) {
     bar = /** @type {HTMLProgressElement} */ (main.querySelector("progress")),
     error = /** @type {HTMLElement} */ (main.querySelector(".error"));
   if (!main.dataset.signed) {
-    for (const hide of main.querySelectorAll("form, .or")) /** @type {HTMLElement} */ (hide).hidden = true;
+    for (const hide of main.querySelectorAll("form:not(.signin), .or")) /** @type {HTMLElement} */ (hide).hidden = true;
     /** @type {HTMLElement} */ (main.querySelector(".signin")).hidden = false;
   }
   /** @param {File | undefined} demo */

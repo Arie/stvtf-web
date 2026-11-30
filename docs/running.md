@@ -47,6 +47,14 @@ The address is whoever connected. Behind a proxy that is the proxy, so pass `--b
 (or set `STVTF_BEHIND_PROXY=1`): the address is then taken from the proxy's `X-Forwarded-For`.
 Only do so when nobody can reach the server except through the proxy.
 
+## Organiser key
+
+Without a site in front, anyone who can open the page can start matches, place cameras, upload
+demos and get a match's voice invite. Set `STVTF_ADMIN_KEY` to keep those for whoever has the
+key: they enter it on the front page. Everyone else can still watch and open rooms. The key holder
+has no limits per person and can make themselves admin of any room. After a restart the key is
+asked for again. It cannot be combined with `STVTF_TOKEN_KEY`.
+
 ## Sessions
 
 `--sessions DIR` keeps a file per match (sealed with `STVTF_TOKEN_KEY` when set) and picks them up

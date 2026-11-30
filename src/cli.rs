@@ -23,7 +23,8 @@ Given a server (HOST:TVPORT [tv], or 'connect HOST:PORT; password \"tv\"'), one 
 any server: paste a connect string on the page.
 With STVTF_VOICE_KEY set, a voice bot posts a team's voice to live matches with it (POST /w/<id>/voice).
 With STVTF_TOKEN_KEY (64 hex digits) set, matches start from a site's encrypted /start?t= links, and
-from / for whoever signed in at that site (--home URL)."
+from / for whoever signed in at that site (--home URL).
+With STVTF_ADMIN_KEY set instead, only who enters that key on / starts matches, places cameras and uploads."
 )]
 struct Cli {
     /// The server to watch, as a connect string.
