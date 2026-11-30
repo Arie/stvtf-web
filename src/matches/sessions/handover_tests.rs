@@ -10,7 +10,7 @@ use stvtf::output::Status;
 
 use super::ids::random_id;
 use super::pool::{ASK_WAIT, STOP_WAIT, Sessions};
-use super::record::{GIVE_BY, GIVE_WAIT, given_file, take_file};
+use super::record::{GIVE_BY, GIVE_WAIT, beat_file, given_file, take_file};
 use super::session::Session;
 use super::store::Store;
 use super::tests::start_on;
@@ -516,5 +516,27 @@ fn a_match_being_picked_up_does_not_hold_up_the_others() {
         assert!(picking.join().unwrap().is_some());
     });
     assert_eq!(new.list().len(), 1);
+    new.stop_all();
+}
+
+#[test]
+fn a_saved_match_no_process_had_for_an_hour_is_not_picked_up() {
+    let dir = TempDir::new("handover");
+    let (old, _) = start_on(&dir);
+    let (gone, quiet) = (old.open("192.0.2.54:27020 tv", None, None).unwrap(), old.open("192.0.2.55:27020 tv", None, None).unwrap());
+    until("their recorders to say they write", || [&gone, &quiet].iter().all(|m| dir.join(beat_file(&m.id)).exists()));
+    old.stop_all();
+    let hours_ago = std::time::SystemTime::now() - Duration::from_hours(2);
+    let aged = |name: &str| std::fs::File::options().write(true).open(dir.join(name)).unwrap().set_modified(hours_ago).unwrap();
+    // One left by a process gone for hours; the other's feed last changed then, but it was
+    // recorded till now.
+    for name in [gone.id.clone(), beat_file(&gone.id), given_file(&gone.id), quiet.id.clone()] {
+        aged(&name);
+    }
+    let (new, restored) = start_on(&dir);
+    assert_eq!(restored, 1);
+    assert!(new.get(&quiet.id).is_some());
+    assert!(new.get(&gone.id).is_none(), "its server is another match's by now");
+    assert!(!dir.join(&gone.id).exists() && !dir.join(given_file(&gone.id)).exists(), "and its files go");
     new.stop_all();
 }

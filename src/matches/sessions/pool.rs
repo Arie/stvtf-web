@@ -45,6 +45,10 @@ pub(super) const ASK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 600 
 /// stop.
 pub(crate) const STOP_WAIT: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 15_000 });
 
+/// A saved match that no process had for this long is not picked up: its server is another
+/// match's by now. As long as a live match's recording is kept unwritten (see `rooms::registry`).
+pub(super) const SAVED_KEPT: Duration = Duration::from_hours(1);
+
 /// The server of a match that watches none: the demo, a demos.tf demo.
 pub(super) const NOWHERE: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0));
 
@@ -322,7 +326,8 @@ impl Sessions {
     }
 
     /// Takes the folder over and picks up the matches a previous process saved (the one a deploy
-    /// replaces), each under its old link and with its feed so far. Returns how many.
+    /// replaces), each under its old link and with its feed so far. Returns how many. Those no
+    /// process had for [`SAVED_KEPT`] (left by one that crashed long ago) are forgotten instead.
     pub fn restore(&self) -> usize {
         let Some(store) = &self.store else { return 0 };
         if let Err(e) = store.claim(&self.claim) {
@@ -333,10 +338,17 @@ impl Sessions {
         let mut restored = 0;
         for entry in entries.flatten() {
             let id = entry.file_name().to_string_lossy().into_owned();
-            if is_id(&id)
-                && !self.lock().contains_key(&id)
-                && let Some(s) = self.pick_up(store, &id)
-            {
+            if !is_id(&id) || self.lock().contains_key(&id) {
+                continue;
+            }
+            let live = LiveFile::new(store, &id, &self.claim);
+            if let Some(unheld) = live.unheld_for().filter(|t| *t > SAVED_KEPT) {
+                tracing::info!("saved match {} is forgotten: no process had it for {} min", super::ids::logged(&id), unheld.as_secs() / 60);
+                store.forget(&id);
+                live.forget();
+                continue;
+            }
+            if let Some(s) = self.pick_up(store, &id) {
                 self.lock().insert(id, s);
                 restored += 1;
             }

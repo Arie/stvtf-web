@@ -164,6 +164,13 @@ impl LiveFile {
         }
     }
 
+    /// How long ago a process last had the match: saved it, or said it writes its file (a
+    /// match is saved only as its feed changes).
+    pub(super) fn unheld_for(&self) -> Option<Duration> {
+        let had = [self.id.as_str(), &beat_file(&self.id)].into_iter().filter_map(|name| self.store.written(name)).max()?;
+        Some(SystemTime::now().duration_since(had).unwrap_or_default())
+    }
+
     /// Forgets the file and what was said of it.
     pub(super) fn forget(&self) {
         for name in [live_file(&self.id), take_file(&self.id), given_file(&self.id), beat_file(&self.id)] {
