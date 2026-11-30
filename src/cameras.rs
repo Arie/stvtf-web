@@ -277,17 +277,7 @@ impl Kept {
             let from = self.on(map).map_or_else(Vec::new, |f| f.cameras.to_vec());
             self.maps.insert(map.to_string(), OnMap { changed: 0, cameras: from });
         }
-        let Some(on) = self.maps.get(map) else { bail!("Invalid map.") };
-        let rows = |m: Option<&Move>| m.and_then(|m| m.path.as_ref()).map_or(0, Vec::len);
-        let others: usize = on.cameras.iter().filter(|c| Some(c.id) != change.id).map(|c| rows(c.going.as_ref())).sum();
-        if others + rows(change.going.as_ref()) > MAX_ROWS_ON_MAP {
-            bail!("Too many flights on this map.");
-        }
-        let elsewhere: usize =
-            self.maps.iter().filter(|(name, _)| *name != map).flat_map(|(_, m)| &m.cameras).map(|c| rows(c.going.as_ref())).sum();
-        if elsewhere + others + rows(change.going.as_ref()) > MAX_ROWS {
-            bail!("Too many flights.");
-        }
+        self.flights_fit(map, change)?;
         self.version += 1;
         let Some(on) = self.maps.get_mut(map) else { bail!("Invalid map.") };
         on.changed = self.version;
@@ -312,6 +302,23 @@ impl Kept {
                 let name = if name.is_empty() { format!("Camera {}", on.cameras.len() + 1) } else { name.to_string() };
                 on.cameras.push(Camera { id: self.next, name, spot, going: change.going.clone() });
             }
+        }
+        Ok(())
+    }
+
+    /// Refuses `change` if it takes `map`'s flights over [`MAX_ROWS_ON_MAP`] moments, or all
+    /// maps' over [`MAX_ROWS`].
+    fn flights_fit(&self, map: &str, change: &Change) -> Result<()> {
+        let Some(on) = self.maps.get(map) else { bail!("Invalid map.") };
+        let rows = |m: Option<&Move>| m.and_then(|m| m.path.as_ref()).map_or(0, Vec::len);
+        let others: usize = on.cameras.iter().filter(|c| Some(c.id) != change.id).map(|c| rows(c.going.as_ref())).sum();
+        if others + rows(change.going.as_ref()) > MAX_ROWS_ON_MAP {
+            bail!("Too many flights on this map.");
+        }
+        let elsewhere: usize =
+            self.maps.iter().filter(|(name, _)| *name != map).flat_map(|(_, m)| &m.cameras).map(|c| rows(c.going.as_ref())).sum();
+        if elsewhere + others + rows(change.going.as_ref()) > MAX_ROWS {
+            bail!("Too many flights.");
         }
         Ok(())
     }
