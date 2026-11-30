@@ -558,3 +558,17 @@ fn a_saved_match_is_kept_as_long_as_matches_linger() {
     assert_eq!(new.restore(), 1, "switched off overnight, with --linger 720");
     new.stop_all();
 }
+
+#[test]
+fn a_match_this_process_has_is_not_taken_for_one_nobody_had() {
+    let dir = TempDir::new("handover");
+    let (s, _) = start_on(&dir);
+    let m = s.open("192.0.2.57:27020 tv", None, None).unwrap();
+    let hours_ago = std::time::SystemTime::now() - Duration::from_hours(2);
+    std::fs::File::options().write(true).open(dir.join(&m.id)).unwrap().set_modified(hours_ago).unwrap();
+    // Its feed did not change: nothing to save again, but it is still had.
+    s.persist();
+    let written = std::fs::metadata(dir.join(&m.id)).unwrap().modified().unwrap();
+    assert!(written > hours_ago + Duration::from_hours(1));
+    s.stop_all();
+}

@@ -408,6 +408,9 @@ impl Sessions {
             if let Err(e) = store.save(&s) {
                 fault!("saving match {}: {e:#}", s.id);
             }
+            // Saved only when its feed changes: touched so that a match this process still has,
+            // its watcher given up or quiet, is not taken for one nobody had.
+            store.touch(&s.id);
         }
     }
 
