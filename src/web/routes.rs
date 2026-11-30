@@ -216,12 +216,14 @@ async fn mumble_json() -> Response {
 /// `/signin`: sends the browser to the site in front, to come back to `?return=`.
 async fn signin(State(app): State<Shared>, Query(back): Query<Back>) -> Response {
     let Some(site) = app.home.as_deref().and_then(origin) else { return StatusCode::NOT_FOUND.into_response() };
-    // The site hands the return path back unchanged, so the state put on its end comes back too.
+    // The site hands the return path back unchanged, so the state put on its end comes back too;
+    // it is given the state by itself as well, to seal into its token.
     let state = crate::matches::sessions::random_id();
     let back = return_to(&app, back.to.as_deref());
     let back = format!("{back}{}{SIGNIN_STATE}{state}", if back.contains('?') { '&' } else { '?' });
     let began = set_cookie(&app, SIGNIN_COOKIE, &state, SIGNIN_FOR);
-    ([(header::SET_COOKIE, began)], Redirect::to(&format!("{site}/stv/sign_in?{}", query_of(&[("return", &back)])))).into_response()
+    let ask = query_of(&[("return", &back), ("state", &state)]);
+    ([(header::SET_COOKIE, began)], Redirect::to(&format!("{site}/stv/sign_in?{ask}"))).into_response()
 }
 
 /// A sign-in in progress: its cookie (which holds its state), how many seconds it may take, and
@@ -236,7 +238,7 @@ fn back_with(app: &App, back: &Back, cookie: String) -> Response {
 }
 
 /// `/signed_in`: the site sends the browser back with who signed in. Refused unless it is the
-/// browser that began the sign-in.
+/// browser that began the sign-in, and to a token used before.
 async fn signed_in(State(app): State<Shared>, cookies: CookieJar, Query(mut back): Query<Back>) -> Response {
     let Some(keys) = &app.keys else { return StatusCode::NOT_FOUND.into_response() };
     let to = back.to.take().unwrap_or_default();
@@ -245,7 +247,7 @@ async fn signed_in(State(app): State<Shared>, cookies: CookieJar, Query(mut back
         return (StatusCode::BAD_REQUEST, "Sign in again").into_response();
     }
     back.to = Some(to.trim_end_matches(['?', '&']).to_string());
-    match keys.open_signin(back.t.as_deref().unwrap_or_default(), unix_now()) {
+    match keys.open_signin(back.t.as_deref().unwrap_or_default(), state, unix_now()) {
         Ok(user) => {
             let user = set_cookie(&app, USER_COOKIE, &keys.keep(&user, unix_now()), token::SIGNED_IN_FOR);
             let mut signed = back_with(&app, &back, user);

@@ -23,6 +23,21 @@ fn signing_in_goes_by_the_site_and_back_only_to_our_own_pages() {
 }
 
 #[test]
+fn a_sign_in_token_signs_in_once_so_not_another_browser_that_got_hold_of_it() {
+    let (app, key, _dir) = site_app();
+    let t = token::seal(&key, &format!(r#"{{"signin":{{"uid":"7656","name":"Arie"}},"exp":{}}}"#, unix_now() + 60), [8; 12]);
+    // Each as a browser that began a sign-in of its own, with the same token.
+    let back = || {
+        let began = get(&app, "/signin?return=/r/x/", "");
+        let state = began.split("stvtf_signin=").nth(1).unwrap().split(';').next().unwrap();
+        get(&app, &format!("/signed_in?t={t}&return=/r/x/%3Fsignin%3D{state}"), &format!("stvtf_signin={state}"))
+    };
+    let (theirs, stolen) = (back(), back());
+    assert!(theirs.starts_with("HTTP/1.1 303") && theirs.contains("Set-Cookie: stvtf_user="), "{theirs}");
+    assert!(stolen.starts_with("HTTP/1.1 400") && !stolen.contains("stvtf_user="), "{stolen}");
+}
+
+#[test]
 fn someone_signed_in_is_their_steam_id_in_a_room_and_a_streamer_makes_themselves_admin() {
     let (app, key, _dir) = site_app();
     let owner = signed_in(&app, &key, r#"{"uid":"7656","name":"Arie","streamer":false}"#);

@@ -5,7 +5,12 @@
 //! `{"demo", "owner", "exp"}` for a demos.tf demo, with an optional `"reservation"` (the site's
 //! reservation number). `{"list": true, "exp"}` lets the site read the list of matches instead,
 //! and `{"signin": {"uid", "name", "streamer"}, "exp"}` signs its user in to the rooms: we keep
-//! that in a cookie sealed the same way (see [`User`]).
+//! that in a cookie sealed the same way (see [`User`]). A sign-in token signs in once; with a
+//! `"state"` (the `state` we sent the browser to the site with), only the browser that began
+//! that sign-in.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -28,6 +33,8 @@ struct Claims {
     list: bool,
     /// A user of the site, signing in to the rooms.
     signin: Option<User>,
+    /// The sign-in it is for, if the site says.
+    state: Option<String>,
     exp: u64,
 }
 
@@ -67,7 +74,11 @@ pub struct Start {
     pub reservation: Option<u64>,
 }
 
-pub struct Keys(Aes256Gcm);
+pub struct Keys {
+    cipher: Aes256Gcm,
+    /// The sign-in tokens this process took, until when each is good: none signs in twice here.
+    used: Mutex<HashMap<Vec<u8>, u64>>,
+}
 
 /// AES-256-GCM: the key, and the nonce before and tag after the ciphertext in a token.
 const KEY_BYTES: usize = 32;
@@ -86,14 +97,15 @@ impl Keys {
             .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16))
             .collect::<Result<Vec<u8>, _>>()
             .map_err(|_| anyhow!("cannot use the token key: it must be hex"))?;
-        Ok(Keys(Aes256Gcm::new_from_slice(&bytes).map_err(|_| anyhow!("cannot use the token key"))?))
+        let cipher = Aes256Gcm::new_from_slice(&bytes).map_err(|_| anyhow!("cannot use the token key"))?;
+        Ok(Keys { cipher, used: Mutex::default() })
     }
 
     /// 12-byte random nonce | ciphertext | tag, the layout of the tokens.
     pub fn seal(&self, plain: &[u8]) -> Vec<u8> {
         let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
         let mut out = nonce.to_vec();
-        out.extend(self.0.encrypt(&nonce, plain).expect("internal error: AES-GCM cannot encrypt a buffer in memory"));
+        out.extend(self.cipher.encrypt(&nonce, plain).expect("internal error: AES-GCM cannot encrypt a buffer in memory"));
         out
     }
 
@@ -102,7 +114,7 @@ impl Keys {
             bail!("too short");
         }
         let (nonce, data) = sealed.split_at(NONCE_BYTES);
-        self.0.decrypt(Nonce::from_slice(nonce), data).map_err(|_| anyhow!("does not decrypt with this key"))
+        self.cipher.decrypt(Nonce::from_slice(nonce), data).map_err(|_| anyhow!("does not decrypt with this key"))
     }
 
     fn claims(&self, token: &str, now: u64) -> Result<Claims> {
@@ -144,13 +156,24 @@ impl Keys {
         Ok(())
     }
 
-    /// The user a sign-in token signs in.
-    pub fn open_signin(&self, token: &str, now: u64) -> Result<User> {
+    /// The user a sign-in token signs in. Once per process: another process, or the same after a
+    /// restart, takes it again until it expires. A token that names a sign-in's `state` signs in
+    /// only that browser; serveme does not seal one in yet.
+    pub fn open_signin(&self, token: &str, state: &str, now: u64) -> Result<User> {
         let claims = self.claims(token, now)?;
-        match claims.signin {
-            Some(user) if !claims.list && claims.connect.is_none() && claims.demo.is_none() => Ok(user),
-            _ => bail!("invalid token"),
+        let Some(user) = claims.signin.filter(|_| !claims.list && claims.connect.is_none() && claims.demo.is_none()) else {
+            bail!("invalid token");
+        };
+        if claims.state.is_some_and(|theirs| theirs != state) {
+            bail!("Sign in again");
         }
+        let raw = URL_SAFE_NO_PAD.decode(token.trim()).map_err(|_| anyhow!("malformed token"))?;
+        let mut spent = crate::sync::lock(&self.used);
+        spent.retain(|_, exp| *exp >= now);
+        if spent.insert(raw, claims.exp).is_some() {
+            bail!("Sign in again");
+        }
+        Ok(user)
     }
 
     /// `user`'s cookie, good for [`SIGNED_IN_FOR`] from `now`.
@@ -172,7 +195,7 @@ impl Keys {
 pub fn seal(key_hex: &str, json: &str, nonce: [u8; NONCE_BYTES]) -> String {
     let keys = Keys::from_hex(key_hex).unwrap();
     let mut raw = nonce.to_vec();
-    raw.extend(keys.0.encrypt(Nonce::from_slice(&nonce), json.as_bytes()).unwrap());
+    raw.extend(keys.cipher.encrypt(Nonce::from_slice(&nonce), json.as_bytes()).unwrap());
     URL_SAFE_NO_PAD.encode(raw)
 }
 
@@ -218,12 +241,27 @@ mod tests {
     fn sign_in_tokens_sign_in_and_start_nothing() {
         let keys = Keys::from_hex(KEY).unwrap();
         let t = seal(r#"{"signin":{"uid":"76561197960497430","name":"Arie","streamer":true},"exp":2000}"#, [14; 12]);
-        let user = keys.open_signin(&t, 1000).unwrap();
+        let user = keys.open_signin(&t, "s1", 1000).unwrap();
         assert_eq!(user, User { uid: "76561197960497430".into(), name: "Arie".into(), streamer: true });
         assert!(keys.open(&t, 1000).is_err() && keys.open_list(&t, 1000).is_err());
-        assert!(keys.open_signin(&t, 2001).is_err());
+        assert!(Keys::from_hex(KEY).unwrap().open_signin(&t, "s1", 2001).is_err());
         let start = seal(r#"{"connect":"1.2.3.4:27020","exp":2000}"#, [15; 12]);
-        assert!(keys.open_signin(&start, 1000).is_err());
+        assert!(keys.open_signin(&start, "s1", 1000).is_err());
+    }
+
+    #[test]
+    fn a_sign_in_token_signs_in_once_and_only_the_sign_in_it_names() {
+        let keys = Keys::from_hex(KEY).unwrap();
+        let t = seal(r#"{"signin":{"uid":"1","name":"x"},"exp":2000}"#, [16; 12]);
+        assert!(keys.open_signin(&t, "s1", 1000).is_ok());
+        assert_eq!(keys.open_signin(&format!(" {t}\n"), "s2", 1000).unwrap_err().to_string(), "Sign in again");
+        let named = seal(r#"{"signin":{"uid":"1","name":"x"},"state":"s1","exp":2000}"#, [17; 12]);
+        assert_eq!(keys.open_signin(&named, "s2", 1000).unwrap_err().to_string(), "Sign in again");
+        assert!(keys.open_signin(&named, "s1", 1000).is_ok(), "refused for another, it is not used up");
+        // Those no longer good are forgotten.
+        let later = seal(r#"{"signin":{"uid":"1","name":"x"},"exp":3000}"#, [18; 12]);
+        assert!(keys.open_signin(&later, "s1", 2001).is_ok());
+        assert_eq!(crate::sync::lock(&keys.used).len(), 1);
     }
 
     #[test]
