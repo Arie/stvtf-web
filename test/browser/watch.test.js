@@ -211,6 +211,8 @@ test("a finger drags the map, two pinch it, and a tap follows a player", async (
 
 test("Tab moves focus for a viewer using the keyboard", async () => {
   const { page, errors } = await open();
+  // The pointer rests where it is nudged from: a mouse does not jump across the screen.
+  await page.mouse.move(300, 300);
   await page.goto(base);
   await until(page, () => document.getElementById("feed").children.length > 0);
   const focused = () => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
@@ -219,7 +221,7 @@ test("Tab moves focus for a viewer using the keyboard", async () => {
   assert.notEqual(first, "BODY", "the first Tab focuses a control");
   assert.ok(await page.$eval("#board", el => el.hidden), "and shows no scoreboard");
   // A nudge of the mouse does not take Tab from someone tabbing through the page.
-  await page.mouse.move(300, 300);
+  await page.mouse.move(305, 302);
   await page.mouse.move(310, 305);
   await page.keyboard.press("Tab");
   assert.notEqual(await focused(), first, "the second Tab moves on");

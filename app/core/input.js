@@ -193,6 +193,7 @@ env.keys.addEventListener("keydown", e => {
     if (tabMovesFocus(e)) {
       pointing = false;
       travelled = 0;
+      at = null;
       return;
     }
     e.preventDefault();
