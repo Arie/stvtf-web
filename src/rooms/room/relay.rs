@@ -45,7 +45,8 @@ impl Room {
 
     /// Someone is on a page, or it had a relay (TF2 clients may be in it).
     pub(super) fn wants_relay(&self) -> bool {
-        self.inner().people.listed() > 0 || lock(&self.relay.was).is_some()
+        let listed = self.inner().people.listed();
+        listed > 0 || lock(&self.relay.was).is_some()
     }
 
     /// Whether `saved` had a relay.

@@ -97,34 +97,34 @@ impl Room {
         if post.page.len() > MAX_PAGE {
             bail!("cannot take a page name over {MAX_PAGE} bytes");
         }
-        let by = self.id_of(guest);
-        let mut leader = lock(&self.leader);
+        let mut inner = self.inner();
+        let by = inner.people.id(guest);
         let kind = view.kind();
-        if !post.take && leader.as_ref().is_none_or(|l| l.kind != kind) {
+        if !post.take && inner.leader.as_ref().is_none_or(|l| l.kind != kind) {
             return Ok(());
         }
-        let was = leader.replace(Leader { by, page: post.page.clone(), kind: kind.to_string() });
+        let was = inner.leader.replace(Leader { by, page: post.page.clone(), kind: kind.to_string() });
         if kind == "follow"
             && let Some(was) = was.filter(|l| l.kind != "follow")
         {
-            let line = lock(&self.view).clone();
-            *lock(&self.before_follow) = line.map(|line| (was, line));
+            inner.before_follow = inner.view.clone().map(|line| (was, line));
         }
         let mut line = serde_json::to_value(view)?;
         line["type"] = "view".into();
         line["by"] = by.into();
         line["page"] = post.page.clone().into();
         let line: Arc<str> = line.to_string().into();
-        *lock(&self.view) = Some(line.clone());
+        inner.view = Some(line.clone());
         announce(&self.hub, "view", &line);
-        drop(leader);
+        drop(inner);
         let camera = match *view {
             View::Follow { player, .. } => Some(player),
             _ => None,
         };
         // A player chosen takes the relay's camera off its spot.
         let off_spot = post.take && camera.is_some() && self.leave_spot();
-        if std::mem::replace(&mut *lock(&self.camera), camera) != camera || off_spot {
+        let changed = std::mem::replace(&mut self.inner().camera, camera) != camera;
+        if changed || off_spot {
             self.steer_relay(&lock(&self.state));
         }
         // Chosen, or moved by hand (a page does not send what it does by itself, such as a follow
@@ -137,18 +137,17 @@ impl Room {
     /// one before the follow (free if none), as the leader's page would on stopping; the relay's
     /// camera with it. Nobody touched the room.
     pub(super) fn end_follow(&self) {
-        let mut leader = lock(&self.leader);
-        let Some(Leader { by, page, .. }) = leader.clone().filter(|l| l.kind == "follow") else { return };
+        let mut inner = self.inner();
+        let Some(Leader { by, page, .. }) = inner.leader.clone().filter(|l| l.kind == "follow") else { return };
         let free = || {
             let line = serde_json::json!({ "type": "view", "mode": "free", "by": by, "page": page });
             (Leader { by, page: page.clone(), kind: "free".to_string() }, line.to_string().into())
         };
-        let (was, line): (Leader, Arc<str>) = lock(&self.before_follow).take().unwrap_or_else(free);
-        *leader = Some(was);
-        *lock(&self.view) = Some(line.clone());
+        let (was, line): (Leader, Arc<str>) = inner.before_follow.take().unwrap_or_else(free);
+        inner.leader = Some(was);
+        inner.view = Some(line.clone());
         announce(&self.hub, "view", &line);
-        drop(leader);
-        *lock(&self.camera) = None;
+        inner.camera = None;
     }
 
     /// An admin puts the relay's camera at a spot of the map, or (none) back with the director.
@@ -160,16 +159,16 @@ impl Room {
             _ => bail!("Invalid camera."),
         };
         let at = now.as_ref().map(|s| s.spot);
-        let mut shot = lock(&self.spot);
+        let mut inner = self.inner();
         // A camera standing still that is put at the same spot again is no change.
         let stays = |s: &Shot| (s.spot, s.path.steps.len() == 1);
-        if post.path.is_none() && shot.as_ref().map(stays) == at.map(|s| (s, true)) {
+        if post.path.is_none() && inner.spot.as_ref().map(stays) == at.map(|s| (s, true)) {
             return Ok(());
         }
         let moving = |s: &Shot| s.path.steps.len() > 1;
         let told = (at, now.as_ref().is_some_and(moving));
-        let was = std::mem::replace(&mut *shot, now);
-        drop(shot);
+        let was = std::mem::replace(&mut inner.spot, now);
+        drop(inner);
         if was.map(|s| (Some(s.spot), moving(&s))) != Some(told) {
             self.tell_spot(told.0, told.1);
         }
@@ -200,7 +199,7 @@ impl Room {
 
     /// The relay's camera leaves its spot, as on another map. Returns whether it was at one.
     pub(super) fn leave_spot(&self) -> bool {
-        let was = lock(&self.spot).take().is_some();
+        let was = self.inner().spot.take().is_some();
         if was {
             self.tell_spot(None, false);
         }
@@ -219,7 +218,8 @@ impl Room {
 
     /// The relay's camera: at the spot, else on the player followed.
     pub(super) fn relay_camera(&self) -> Option<stvtf::relay::Camera> {
-        let follow = lock(&self.camera).map(|player| stvtf::relay::Camera::Follow { player });
-        lock(&self.spot).as_ref().map(Shot::for_tf2).or(follow)
+        let inner = self.inner();
+        let follow = inner.camera.map(|player| stvtf::relay::Camera::Follow { player });
+        inner.spot.as_ref().map(Shot::for_tf2).or(follow)
     }
 }

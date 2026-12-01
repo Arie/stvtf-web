@@ -71,7 +71,7 @@ fn a_room_that_moves_stops_following_a_player_and_goes_back_to_the_view_before()
     let (room, rec) = live_room_at_live_on("cp_a");
     room.set_view(&ViewPost { view: View::Auto, take: true, page: "a".into() }, "me").unwrap();
     room.set_view(&ViewPost { view: View::Follow { player: 4, w: None, h: None }, take: true, page: "a".into() }, "me").unwrap();
-    assert_eq!(*lock(&room.camera), Some(4));
+    assert_eq!(room.inner().camera, Some(4));
     push_server(&rec, "cp_b");
     assert!(decided(&room, 0), "a view chosen before the map ended does not count");
     push_snapshot(&rec, 50);
@@ -79,7 +79,7 @@ fn a_room_that_moves_stops_following_a_player_and_goes_back_to_the_view_before()
     settle(&room);
     let v = view_line(&room);
     assert_eq!((v["mode"].as_str(), v["page"].as_str()), (Some("auto"), Some("a")));
-    assert_eq!(*lock(&room.camera), None);
+    assert_eq!(room.inner().camera, None);
     // An admin's move too; none chosen before: free.
     room.set_view(&ViewPost { view: View::Follow { player: 4, w: None, h: None }, take: true, page: "b".into() }, "me").unwrap();
     room.set_view(&ViewPost { view: View::Free, take: true, page: "b".into() }, "me").unwrap();
@@ -87,7 +87,7 @@ fn a_room_that_moves_stops_following_a_player_and_goes_back_to_the_view_before()
     room.move_to_map(&MapChoice { load: 0 }).unwrap();
     on_map(&room, 0);
     settle(&room);
-    assert_eq!((view_line(&room)["mode"].as_str(), *lock(&room.camera)), (Some("free"), None));
+    assert_eq!((view_line(&room)["mode"].as_str(), room.inner().camera), (Some("free"), None));
     room.stop();
 }
 

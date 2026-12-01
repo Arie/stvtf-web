@@ -36,12 +36,6 @@ pub(crate) struct Room {
     pub(crate) hub: SharedHub,
     /// What pages and the relay change: taken after `state` when both are, never before.
     pub(crate) inner: Mutex<Inner>,
-    /// The admin who leads the view, their page and the kind of view, once an admin chose one.
-    pub(super) leader: Mutex<Option<Leader>>,
-    /// The latest view line, to save.
-    pub(super) view: Mutex<Option<Arc<str>>>,
-    /// The view before a player was followed, and who led it: a follow ended goes back to it.
-    pub(super) before_follow: Mutex<Option<(Leader, Arc<str>)>>,
     pub(super) recording: Arc<Recording>,
     pub(super) state: Mutex<State>,
     pub(super) wake: Condvar,
@@ -51,10 +45,6 @@ pub(crate) struct Room {
     pub(super) maps: OnceLock<std::path::PathBuf>,
     /// Its relay to TF2 clients, and what goes with it.
     pub(super) relay: RelayState,
-    /// The user id the view follows; the relay's camera does too.
-    pub(super) camera: Mutex<Option<u16>>,
-    /// Where an admin put the relay's camera instead: a spot, and the path it set off on if any.
-    pub(super) spot: Mutex<Option<Shot>>,
     /// The room's own cameras, as its admins placed them.
     pub(super) cameras: Mutex<cameras::Kept>,
     /// The permanent marker, and the map whose marker the pages and the relay were last told.
@@ -74,6 +64,16 @@ pub(crate) struct Inner {
     /// Its pages, overlays included.
     pub(super) viewers: usize,
     pub(crate) idle_since: Option<Instant>,
+    /// The admin who leads the view, their page and the kind of view, once an admin chose one.
+    pub(super) leader: Option<Leader>,
+    /// The latest view line, to save.
+    pub(super) view: Option<Arc<str>>,
+    /// The view before a player was followed, and who led it: a follow ended goes back to it.
+    pub(super) before_follow: Option<(Leader, Arc<str>)>,
+    /// The user id the view follows; the relay's camera does too.
+    pub(super) camera: Option<u16>,
+    /// Where an admin put the relay's camera instead: a spot, and the path it set off on if any.
+    pub(super) spot: Option<Shot>,
 }
 
 /// A room's relay, while the room is open and someone has been on a page of it, and what was
@@ -233,7 +233,8 @@ impl Room {
         let (paused, speed, follows_live) = (saved.paused, saved.speed, saved.follows_live);
         let state = State { paused, speed, at, seek: Some(at), stop: false, tick: None, load, follows_live, over, pace };
         let room = Room::run(id, saved.people, saved.leader, saved.view.map(Into::into), state, recording);
-        if let Some(view) = lock(&room.view).clone() {
+        let view = room.inner().view.clone();
+        if let Some(view) = view {
             announce(&room.hub, "view", &view);
         }
         room.keep_scores(saved.scores);
@@ -264,18 +265,22 @@ impl Room {
         let room = Arc::new(Room {
             id,
             hub: SharedHub::default(),
-            inner: Mutex::new(Inner { people, viewers: 0, idle_since: Some(Instant::now()) }),
-            leader: Mutex::new(leader),
-            view: Mutex::new(view),
-            before_follow: Mutex::new(None),
+            inner: Mutex::new(Inner {
+                people,
+                viewers: 0,
+                idle_since: Some(Instant::now()),
+                leader,
+                view,
+                before_follow: None,
+                camera: None,
+                spot: None,
+            }),
             recording,
             state: Mutex::new(state),
             wake: Condvar::new(),
             offer: OnceLock::new(),
             maps: OnceLock::new(),
             relay: RelayState::default(),
-            camera: Mutex::new(None),
-            spot: Mutex::new(None),
             cameras: Mutex::default(),
             marker: MarkerState { strokes: Mutex::new(Markers::new()), load: AtomicUsize::new(load), dirty: AtomicBool::new(true) },
             names: Mutex::default(),
@@ -295,13 +300,14 @@ impl Room {
     /// The room as it is now, to pick up again.
     pub(crate) fn saved(&self) -> Saved {
         let st = lock(&self.state);
+        let inner = self.inner();
         Saved {
             paused: st.paused,
             speed: st.speed,
             at: st.seek.unwrap_or(st.at),
-            people: self.inner().people.clone(),
-            leader: lock(&self.leader).clone(),
-            view: lock(&self.view).as_deref().map(str::to_string),
+            people: inner.people.clone(),
+            leader: inner.leader.clone(),
+            view: inner.view.as_deref().map(str::to_string),
             marker: Vec::new(),
             markers: lock(&self.marker.strokes).clone(),
             relay: lock(&self.relay.was).clone(),
