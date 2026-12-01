@@ -105,7 +105,7 @@ mod tests {
     #[test]
     fn names_given_are_told_to_every_page_and_those_who_come_later_and_saved() {
         let (r, _dir) = arc_room();
-        let page = subscribe(&r.hub, false);
+        let mut page = subscribe(&r.hub, false);
         let _joined: Vec<_> = page.try_iter().collect();
         r.set_names(&names(&[("[U:1:5]", "  Five\u{7} "), ("[U:1:6]", " ")], &[("red", "Reds"), ("blue", "")])).unwrap();
         let line = page.try_iter().find(|l| l.contains(r#""type":"names""#)).unwrap();

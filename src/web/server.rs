@@ -25,7 +25,7 @@ use tower_http::trace::TraceLayer;
 
 use super::Shared;
 
-/// Serves `app` on `listen` until `stop`, then finishes requests and ends event streams.
+/// Serves `app` on `listen` until `stop`, then ends event streams and finishes requests.
 pub(crate) fn run(listen: &str, app: Shared, stop: &'static AtomicBool) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let served = runtime.block_on(async {
@@ -36,7 +36,6 @@ pub(crate) fn run(listen: &str, app: Shared, stop: &'static AtomicBool) -> Resul
             while !stop.load(Ordering::Relaxed) {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            super::events::end_all();
         };
         // A grace period: a stuck client does not hold the process up.
         tokio::select! {
@@ -64,12 +63,14 @@ async fn stopped_for(stop: &'static AtomicBool, long: Duration) {
 /// A request's head arrives in this time, as does the next on a connection kept open.
 const HEAD_WITHIN: Duration = Duration::from_secs(30);
 
-/// Serves `app` on `listener` until `stopped`, then finishes what is under way.
+/// Serves `app` on `listener` until `stopped`, then ends the event streams and finishes what is
+/// under way.
 pub(crate) async fn serve(
     listener: tokio::net::TcpListener,
     app: Shared,
     stopped: impl Future<Output = ()> + Send + 'static,
 ) -> Result<()> {
+    let ending = app.ending.clone();
     let router = router(app);
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new()).header_read_timeout(HEAD_WITHIN);
@@ -101,6 +102,7 @@ pub(crate) async fn serve(
             let _ = watcher.watch(http.serve_connection(TokioIo::new(tcp), service)).await;
         });
     }
+    ending.cancel();
     graceful.shutdown().await;
     Ok(())
 }

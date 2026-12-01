@@ -146,7 +146,7 @@ pub(super) async fn events(v: Visit, Path(at): Path<RoomAt>, Query(q): Query<Str
         let watching = room.join(&who.key, q.name.as_deref(), site, !q.overlay());
         // By Steam id when signed in, to tell later who was in the room.
         tracing::info!("room {} joined by {}", logged(&room.id), who.user.as_ref().map_or("a guest", |u| u.uid.as_str()));
-        Ok(stream(&room.hub, v.gzip, &q, (slot, watching)))
+        Ok(stream(&room.hub, v.gzip, &q, &v.app.ending, (slot, watching)))
     })
     .await
 }

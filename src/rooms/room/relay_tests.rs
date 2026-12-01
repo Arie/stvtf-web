@@ -133,7 +133,7 @@ fn tf2_clients(relays: &RelayProcess, room: &Room, n: usize) {
 fn a_room_gets_a_relay_when_someone_is_on_a_page_and_tells_it_where_it_goes() {
     let port = free_port();
     let room = room_of_snapshots();
-    let page = subscribe(&room.hub, false);
+    let mut page = subscribe(&room.hub, false);
     room.offer_relay(offer(Arc::new(Pool::Local(Relays::new("127.0.0.1", [port])))));
     let _overlay = room.join("me", None, None, false);
     assert!(lock(&room.relay.current).is_none(), "nobody to connect from TF2");

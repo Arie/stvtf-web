@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -237,12 +237,34 @@ const HISTORY: usize = 1000;
 /// Lines queued for a page; one that falls this far behind is dropped and reconnects.
 const PAGE_QUEUE: usize = 4096;
 
-/// A queue of lines: a page's has room for [`PAGE_QUEUE`]. A recorder's has no end: a recorder
-/// dropped would record no more of its match, so one that waits for its disk has every line once
-/// it is at them.
+/// A queue of lines: a page's has room for [`PAGE_QUEUE`], and is read by its event stream's
+/// task. A recorder's has no end: a recorder dropped would record no more of its match, so one
+/// that waits for its disk has every line once it is at them.
 enum Queue {
-    Page(SyncSender<Arc<str>>),
+    Page(tokio::sync::mpsc::Sender<Arc<str>>),
     Recorder(Sender<Arc<str>>),
+}
+
+/// A page's lines, until it falls [`PAGE_QUEUE`] behind: then, once it has read what was queued,
+/// it hears no more.
+pub(crate) struct Page(tokio::sync::mpsc::Receiver<Arc<str>>);
+
+impl Page {
+    /// The next line; None once the page was dropped.
+    pub(crate) async fn recv(&mut self) -> Option<Arc<str>> {
+        self.0.recv().await
+    }
+
+    /// The next line if one is queued.
+    pub(crate) fn try_recv(&mut self) -> Result<Arc<str>, tokio::sync::mpsc::error::TryRecvError> {
+        self.0.try_recv()
+    }
+
+    /// The lines queued now.
+    #[cfg(test)]
+    pub(crate) fn try_iter(&mut self) -> impl Iterator<Item = Arc<str>> + '_ {
+        std::iter::from_fn(|| self.0.try_recv().ok())
+    }
 }
 
 impl Queue {
@@ -506,34 +528,31 @@ pub(crate) fn watch_into(
 }
 
 #[cfg(test)]
-pub(crate) fn subscribe(hub: &SharedHub, detail: bool) -> Receiver<Arc<str>> {
+pub(crate) fn subscribe(hub: &SharedHub, detail: bool) -> Page {
     subscribe_to(hub, detail, false)
 }
 
 /// A page's lines, with the detail lines and the players' voice if it asks for them.
-pub(crate) fn subscribe_to(hub: &SharedHub, detail: bool, voice: bool) -> Receiver<Arc<str>> {
-    join(hub, detail, voice, false)
+pub(crate) fn subscribe_to(hub: &SharedHub, detail: bool, voice: bool) -> Page {
+    let (tx, rx) = tokio::sync::mpsc::channel(PAGE_QUEUE);
+    join(hub, Client { tx: Queue::Page(tx), detail, voice, kept: false });
+    Page(rx)
 }
 
 /// Every line, also those that go only to the recording: for a match's recorder.
 pub(crate) fn subscribe_all(hub: &SharedHub) -> Receiver<Arc<str>> {
-    join(hub, true, true, true)
+    let (tx, rx) = channel();
+    join(hub, Client { tx: Queue::Recorder(tx), detail: true, voice: true, kept: true });
+    rx
 }
 
-fn join(hub: &SharedHub, detail: bool, voice: bool, kept: bool) -> Receiver<Arc<str>> {
-    let (tx, rx) = if kept {
-        let (tx, rx) = channel();
-        (Queue::Recorder(tx), rx)
-    } else {
-        let (tx, rx) = sync_channel(PAGE_QUEUE);
-        (Queue::Page(tx), rx)
-    };
+/// Starts `client` with what a page joins with.
+fn join(hub: &SharedHub, client: Client) {
     let mut h = lock(hub);
     for line in join_lines(&h) {
-        tx.send(line);
+        client.tx.send(line);
     }
-    h.clients.push(Client { tx, detail, voice, kept });
-    rx
+    h.clients.push(client);
 }
 
 /// What a page joins with.

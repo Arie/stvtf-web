@@ -1,7 +1,6 @@
 //! A room waiting at the end of its map hears the voice said in the gap, as it is said.
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::Receiver;
 
 use base64::Engine;
 use serde_json::Value;
@@ -14,8 +13,8 @@ use super::play::Control;
 use super::state::Room;
 use super::stream_tests::{a_pass, at_live};
 use super::tests::until;
-use crate::matches::hub::subscribe_to;
 use crate::matches::hub::tests::snapshot;
+use crate::matches::hub::{Page, subscribe_to};
 use crate::matches::recording::Recording;
 use crate::matches::recording::part_tests::Stream;
 use crate::matches::recording::real_part_tests::viaduct;
@@ -43,14 +42,14 @@ fn say(rec: &Recording, n: u8, pause: bool) {
 }
 
 /// A page of `room` that hears voice, past what it joined with.
-fn listener(room: &Room) -> Receiver<Arc<str>> {
-    let page = subscribe_to(&room.hub, false, true);
+fn listener(room: &Room) -> Page {
+    let mut page = subscribe_to(&room.hub, false, true);
     let _joined: Vec<_> = page.try_iter().collect();
     page
 }
 
 /// The frames of the voice `page` heard since last asked.
-fn heard(page: &Receiver<Arc<str>>) -> Vec<u8> {
+fn heard(page: &mut Page) -> Vec<u8> {
     let lines = page.try_iter().map(|l| serde_json::from_str::<Value>(&l).unwrap()).filter(|l| l["type"] == "voice");
     let b64 = base64::engine::general_purpose::STANDARD;
     lines.map(|l| b64.decode(l["frames"][0].as_str().unwrap()).unwrap()[0]).collect()
@@ -74,14 +73,14 @@ fn waiting_in_the_gap() -> (Arc<Room>, Arc<Recording>) {
 #[test]
 fn a_room_waiting_in_the_gap_hears_its_voice_as_it_is_said_but_not_in_a_pause() {
     let (room, rec) = waiting_in_the_gap();
-    let page = listener(&room);
+    let mut page = listener(&room);
     say(&rec, 1, false);
     say(&rec, 2, true);
     say(&rec, 3, false);
     say(&rec, 4, false);
     until("three said", || relayed(&room).len() == 3);
     assert_eq!(relayed(&room), [1, 3, 4]);
-    assert_eq!(heard(&page), [1, 3, 4]);
+    assert_eq!(heard(&mut page), [1, 3, 4]);
     assert_eq!(lock(&room.state).at, rec.part(0).unwrap().last, "still at the end");
     room.stop();
 }
@@ -102,22 +101,22 @@ fn a_room_back_at_the_end_hears_only_what_is_said_after() {
         st.seek.is_none() && st.at == last
     });
     a_pass(&room);
-    let page = listener(&room);
+    let mut page = listener(&room);
     say(&rec, 2, false);
     until("said after", || !relayed(&room).is_empty());
     a_pass(&room);
-    assert_eq!((relayed(&room), heard(&page)), (vec![2], vec![2]));
+    assert_eq!((relayed(&room), heard(&mut page)), (vec![2], vec![2]));
     room.stop();
 }
 
 #[test]
 fn a_room_on_a_map_going_on_hears_voice_once_as_it_plays() {
     let (room, rec) = live_room_at_live_on("cp_a");
-    let page = listener(&room);
+    let mut page = listener(&room);
     say(&rec, 1, false);
     until("said", || !relayed(&room).is_empty());
     a_pass(&room);
-    assert_eq!((relayed(&room), heard(&page)), (vec![1], vec![1]));
+    assert_eq!((relayed(&room), heard(&mut page)), (vec![1], vec![1]));
     room.stop();
 }
 
@@ -136,7 +135,7 @@ fn a_room_waiting_hears_the_gap_past_the_next_maps_frozen_frame_until_it_plays()
     s.push(15.0, &snapshot(68, None, Vec::new()));
     assert!(decided(&room, 0));
     a_pass(&room);
-    let page = listener(&room);
+    let mut page = listener(&room);
     s.push(20.0, &said(1, false));
     s.push(20.0, &said(2, false));
     until("said past the frozen frame", || relayed(&room).len() == 2);
@@ -144,7 +143,7 @@ fn a_room_waiting_hears_the_gap_past_the_next_maps_frozen_frame_until_it_plays()
     s.play(317, 2);
     on_map(&room, 1);
     a_pass(&room);
-    assert_eq!((relayed(&room), heard(&page)), (vec![1, 2], vec![1, 2]), "once each");
+    assert_eq!((relayed(&room), heard(&mut page)), (vec![1, 2], vec![1, 2]), "once each");
     room.stop();
 }
 

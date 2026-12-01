@@ -46,7 +46,7 @@ pub(super) fn settle(room: &Room) {
 /// The last playback line the room told its pages (once it told any).
 pub(super) fn playback(room: &Room) -> Value {
     let last = || {
-        let page = subscribe(&room.hub, false);
+        let mut page = subscribe(&room.hub, false);
         let lines: Vec<Value> = page.try_iter().map(|l| serde_json::from_str(&l).unwrap()).collect();
         lines.into_iter().rfind(|l| l["type"] == "playback")
     };

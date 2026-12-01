@@ -5,7 +5,7 @@ use super::*;
 use crate::testing::{script, server};
 
 /// The types of the lines queued for a page.
-pub(crate) fn types(rx: &Receiver<Arc<str>>) -> Vec<String> {
+pub(crate) fn types(rx: &mut Page) -> Vec<String> {
     rx.try_iter().map(|l| serde_json::from_str::<Value>(&l).unwrap()["type"].as_str().unwrap().to_string()).collect()
 }
 
@@ -136,42 +136,42 @@ fn a_restored_hub_reprimes_its_pages() {
     publish(&hub, &server("cp_process_f12"));
     publish(&hub, &kill(2, 3, 4));
     let saved = hub.lock().unwrap().checkpoint();
-    let page = subscribe(&hub, false);
+    let mut page = subscribe(&hub, false);
     publish(&hub, &kill(3, 4, 3));
     page.try_iter().count();
     restore(&hub, saved);
-    assert_eq!(types(&page), ["seek", "server", "kill", "data_age"]);
+    assert_eq!(types(&mut page), ["seek", "server", "kill", "data_age"]);
     assert_eq!(hub.lock().unwrap().history.len(), 1);
 }
 
 #[test]
 fn pages_hear_the_playback_on_join_and_on_change() {
     let hub = SharedHub::default();
-    let early = subscribe(&hub, false);
+    let mut early = subscribe(&hub, false);
     announce(&hub, "playback", &r#"{"type":"playback"}"#.into());
     announce(&hub, "people", &r#"{"type":"people"}"#.into());
     announce(&hub, "playback", &r#"{"type":"playback"}"#.into());
-    assert_eq!(types(&early), ["playback", "people", "playback"]);
-    assert_eq!(types(&subscribe(&hub, false)), ["people", "playback"], "the latest of each");
+    assert_eq!(types(&mut early), ["playback", "people", "playback"]);
+    assert_eq!(types(&mut subscribe(&hub, false)), ["people", "playback"], "the latest of each");
 }
 
 #[test]
 fn detail_lines_reach_only_detail_clients() {
     let hub = SharedHub::default();
-    let (plain, detail) = (subscribe(&hub, false), subscribe(&hub, true));
+    let (mut plain, mut detail) = (subscribe(&hub, false), subscribe(&hub, true));
     let heal = output::Heal { tick: 1, patient: PlayerId(4), healer: Some(PlayerId(3)), amount: 20, source: output::HealSource::Medigun };
     publish(&hub, &Line::Heal(heal));
     publish(&hub, &kill(2, 3, 4));
-    assert_eq!(types(&plain), ["kill"]);
-    assert_eq!(types(&detail), ["heal", "kill"]);
+    assert_eq!(types(&mut plain), ["kill"]);
+    assert_eq!(types(&mut detail), ["heal", "kill"]);
     assert_eq!(hub.lock().unwrap().history.len(), 1);
-    assert_eq!(types(&subscribe(&hub, true)), ["kill"], "detail is not replayed");
+    assert_eq!(types(&mut subscribe(&hub, true)), ["kill"], "detail is not replayed");
 }
 
 #[test]
 fn voice_reaches_only_pages_that_asked_and_is_not_kept() {
     let hub = SharedHub::default();
-    let (plain, detail, voice) = (subscribe(&hub, false), subscribe(&hub, true), subscribe_to(&hub, false, true));
+    let (mut plain, mut detail, mut voice) = (subscribe(&hub, false), subscribe(&hub, true), subscribe_to(&hub, false, true));
     let said = output::Voice {
         tick: 1,
         player: None,
@@ -187,17 +187,17 @@ fn voice_reaches_only_pages_that_asked_and_is_not_kept() {
     publish(&hub, &Line::Voice(said.clone()));
     publish(&hub, &Line::Voice(said));
     publish(&hub, &kill(2, 3, 4));
-    assert_eq!(types(&plain), ["talking", "kill"]);
-    assert_eq!(types(&detail), ["talking", "kill"], "detail is not voice");
-    assert_eq!(types(&voice), ["voice", "voice", "kill"]);
-    assert_eq!(types(&subscribe_to(&hub, false, true)), ["kill"], "voice is not replayed");
+    assert_eq!(types(&mut plain), ["talking", "kill"]);
+    assert_eq!(types(&mut detail), ["talking", "kill"], "detail is not voice");
+    assert_eq!(types(&mut voice), ["voice", "voice", "kill"]);
+    assert_eq!(types(&mut subscribe_to(&hub, false, true)), ["kill"], "voice is not replayed");
 }
 
 #[test]
 fn pass_time_goals_are_kept_and_ball_pickups_are_detail() {
     let hub = SharedHub::default();
     publish(&hub, &snapshot(1, None, vec![player(3, "can of tuna", Team::Red)]));
-    let (plain, detail) = (subscribe(&hub, false), subscribe(&hub, true));
+    let (mut plain, mut detail) = (subscribe(&hub, false), subscribe(&hub, true));
     // What a page joining gets first: the snapshot and its age.
     assert_eq!((plain.try_iter().count(), detail.try_iter().count()), (2, 2));
     publish(&hub, &Line::PassGet(output::PassGet { tick: 2, player: PlayerId(3) }));
@@ -207,8 +207,8 @@ fn pass_time_goals_are_kept_and_ball_pickups_are_detail() {
     let hit =
         output::NpcDamage { tick: 4, id: 700, attacker: Some(PlayerId(3)), amount: 20, health: 130, crit: false, weapon_id: 18, boss: 0 };
     publish(&hub, &Line::NpcDamage(hit));
-    assert_eq!(types(&plain), ["pass_score"]);
-    assert_eq!(types(&detail), ["pass_get", "pass_score", "npc_damage"]);
+    assert_eq!(types(&mut plain), ["pass_score"]);
+    assert_eq!(types(&mut detail), ["pass_get", "pass_score", "npc_damage"]);
     let kept: Value = serde_json::from_str(hub.lock().unwrap().history.back().unwrap()).unwrap();
     assert_eq!((kept["type"].as_str(), &kept["names"]["3"]["name"]), (Some("pass_score"), &Value::from("can of tuna")));
 }
@@ -216,7 +216,7 @@ fn pass_time_goals_are_kept_and_ball_pickups_are_detail() {
 #[test]
 fn pages_hear_a_watch_and_why_it_gave_up() {
     let hub = SharedHub::default();
-    let page = subscribe(&hub, false);
+    let mut page = subscribe(&hub, false);
     script("hub-gives-up", vec![server("cp_process_f12")], Some("wrong password"));
     let result = watch_into(&hub, "hub-gives-up", "tv", 20.0, None, &AtomicBool::new(false));
     assert_eq!(result.unwrap_err().to_string(), "wrong password");
@@ -230,9 +230,9 @@ fn pages_hear_a_watch_and_why_it_gave_up() {
 #[test]
 fn a_watch_that_was_stopped_tells_the_pages_nothing() {
     let hub = SharedHub::default();
-    let page = subscribe(&hub, false);
+    let mut page = subscribe(&hub, false);
     assert!(watch_into(&hub, "hub-stopped", "tv", 20.0, None, &AtomicBool::new(true)).is_ok());
-    assert_eq!(types(&page), Vec::<String>::new());
+    assert_eq!(types(&mut page), Vec::<String>::new());
 }
 
 #[test]
@@ -242,10 +242,10 @@ fn a_map_change_forgets_the_match_so_far() {
     publish(&hub, &kill(2, 3, 3));
     let before = hub.lock().unwrap().changes;
     publish(&hub, &Line::Status(Status::MapChange));
-    assert_eq!(types(&subscribe(&hub, false)), ["status", "data_age"], "no snapshot or kill from the old map");
+    assert_eq!(types(&mut subscribe(&hub, false)), ["status", "data_age"], "no snapshot or kill from the old map");
     assert!(hub.lock().unwrap().changes > before, "the emptied feed is saved");
     publish(&hub, &kill(3, 3, 3));
-    let page = subscribe(&hub, false);
+    let mut page = subscribe(&hub, false);
     let kill = page.try_iter().map(|l| serde_json::from_str::<Value>(&l).unwrap()).find(|l| l["type"] == "kill").unwrap();
     assert!(kill.get("names").is_none(), "names from the old map are gone: {kill}");
 }
@@ -280,14 +280,14 @@ fn the_history_keeps_only_the_latest_lines() {
 #[test]
 fn a_page_that_falls_behind_is_dropped_and_others_keep_going() {
     let hub = SharedHub::default();
-    let (slow, fast) = (subscribe(&hub, false), subscribe(&hub, false));
+    let (mut slow, mut fast) = (subscribe(&hub, false), subscribe(&hub, false));
     for tick in 1..=PAGE_QUEUE as u32 + 1 {
         publish(&hub, &snapshot(tick, None, Vec::new()));
         fast.try_iter().for_each(drop);
     }
     assert_eq!(hub.lock().unwrap().clients.len(), 1);
     assert_eq!(slow.try_iter().count(), PAGE_QUEUE, "what it had queued it can still read");
-    assert!(slow.try_recv().is_err_and(|e| e == std::sync::mpsc::TryRecvError::Disconnected), "and then it reconnects");
+    assert!(slow.try_recv().is_err_and(|e| e == tokio::sync::mpsc::error::TryRecvError::Disconnected), "and then it reconnects");
     publish(&hub, &snapshot(PAGE_QUEUE as u32 + 2, None, Vec::new()));
     assert_eq!(fast.try_iter().count(), 1);
 }

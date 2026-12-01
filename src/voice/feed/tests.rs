@@ -1,5 +1,3 @@
-use std::sync::mpsc::Receiver;
-
 use serde_json::Value;
 use stvtf::output::{Pause, Status, Team};
 
@@ -15,8 +13,8 @@ fn at(hub: &SharedHub, tick: u32) {
     publish(hub, &snapshot(tick, None, vec![p]));
 }
 
-fn voices(rx: &Receiver<std::sync::Arc<str>>) -> Vec<Value> {
-    rx.try_iter().map(|l| serde_json::from_str::<Value>(&l).unwrap()).filter(|v| v["type"] == "voice").collect()
+fn voices(lines: impl Iterator<Item = std::sync::Arc<str>>) -> Vec<Value> {
+    lines.map(|l| serde_json::from_str::<Value>(&l).unwrap()).filter(|v| v["type"] == "voice").collect()
 }
 
 fn frames(n: usize) -> Vec<String> {
@@ -28,15 +26,15 @@ fn voice_said_to_a_live_match_comes_out_when_its_tick_does() {
     let (hub, feed, now) = (SharedHub::default(), VoiceFeed::default(), Instant::now());
     assert_eq!(feed.take_in(&hub, &STEAMID.into(), frames(1), None, now), Took::NoStream, "no stream yet");
     at(&hub, 1000);
-    let page = subscribe_to(&hub, false, true);
+    let mut page = subscribe_to(&hub, false, true);
     assert_eq!(feed.take_in(&hub, &STEAMID.into(), frames(1), None, now), Took::Held { due: 7000 });
     feed.step(&hub, now);
     at(&hub, 6999);
     feed.step(&hub, now);
-    assert_eq!(voices(&page).len(), 0, "not before its tick");
+    assert_eq!(voices(page.try_iter()).len(), 0, "not before its tick");
     at(&hub, 7000);
     feed.step(&hub, now);
-    let out = voices(&page);
+    let out = voices(page.try_iter());
     assert_eq!(out.len(), 1);
     let v = &out[0];
     assert_eq!((v["player"].as_u64(), v["steamid"].as_str(), v["rate"].as_u64()), (Some(7), Some(STEAMID), Some(24000)));
@@ -47,11 +45,11 @@ fn voice_said_to_a_live_match_comes_out_when_its_tick_does() {
 fn a_speaker_who_is_no_player_then_goes_out_by_steamid_alone() {
     let (hub, feed, now) = (SharedHub::default(), VoiceFeed::default(), Instant::now());
     at(&hub, 1000);
-    let page = subscribe_to(&hub, false, true);
+    let mut page = subscribe_to(&hub, false, true);
     feed.take_in(&hub, &"[U:1:99]".into(), frames(1), None, now);
     at(&hub, 7000);
     feed.step(&hub, now);
-    let out = voices(&page);
+    let out = voices(page.try_iter());
     assert!(out[0]["player"].is_null() && out[0]["steamid"] == "[U:1:99]", "{out:?}");
 }
 
@@ -59,15 +57,15 @@ fn a_speaker_who_is_no_player_then_goes_out_by_steamid_alone() {
 fn pause_talk_is_kept_for_the_recording_and_reaches_no_page() {
     let (hub, feed, now) = (SharedHub::default(), VoiceFeed::default(), Instant::now());
     at(&hub, 1000);
-    let (page, recorder) = (subscribe_to(&hub, true, true), subscribe_all(&hub));
+    let (mut page, recorder) = (subscribe_to(&hub, true, true), subscribe_all(&hub));
     feed.step(&hub, now);
     publish(&hub, &Line::Pause(Pause { tick: 1000, paused: true }));
     feed.step(&hub, now);
     assert_eq!(feed.take_in(&hub, &STEAMID.into(), frames(3), None, now), Took::PauseTalk);
     publish(&hub, &Line::Pause(Pause { tick: 1000, paused: false }));
     feed.step(&hub, now);
-    assert_eq!(voices(&page).len(), 0, "no page hears it");
-    let kept = voices(&recorder);
+    assert_eq!(voices(page.try_iter()).len(), 0, "no page hears it");
+    let kept = voices(recorder.try_iter());
     assert_eq!(kept.len(), 1);
     assert_eq!((kept[0]["pause"].as_bool(), kept[0]["tick"].as_u64(), kept[0]["injected"].as_bool()), (Some(true), Some(1000), Some(true)));
 }
@@ -79,10 +77,10 @@ fn a_new_map_drops_what_is_held() {
     feed.take_in(&hub, &STEAMID.into(), frames(1), None, now);
     feed.step(&hub, now);
     publish(&hub, &Line::Status(Status::MapChange));
-    let page = subscribe_to(&hub, false, true);
+    let mut page = subscribe_to(&hub, false, true);
     at(&hub, 9000);
     feed.step(&hub, now);
-    assert_eq!(voices(&page).len(), 0);
+    assert_eq!(voices(page.try_iter()).len(), 0);
 }
 
 /// Someone in Discord channel 9 with no Steam link.
@@ -94,11 +92,11 @@ fn unlinked(voice_id: &str, name: &str) -> Speaker {
 fn someone_with_no_link_is_heard_by_name_on_the_team_most_of_their_channel_is_on() {
     let (hub, feed, now) = (SharedHub::default(), VoiceFeed::default(), Instant::now());
     at(&hub, 1000);
-    let page = subscribe_to(&hub, false, true);
+    let mut page = subscribe_to(&hub, false, true);
     let mate = Speaker { channel: Some("9".into()), ..STEAMID.into() };
     feed.take_in(&hub, &mate, frames(1), Some(0.0), now);
     feed.take_in(&hub, &unlinked("77", "coach"), frames(1), Some(0.0), now);
-    let out = voices(&page);
+    let out = voices(page.try_iter());
     let v = &out[1];
     assert!(v["player"].is_null(), "{v}");
     assert_eq!((v["steamid"].as_str(), v["name"].as_str(), v["team"].as_str()), (Some("discord:77"), Some("coach"), Some("red")));
@@ -113,7 +111,7 @@ fn someone_with_no_link_is_heard_by_name_on_the_team_most_of_their_channel_is_on
 fn someone_with_no_link_follows_their_channel_when_the_teams_swap_sides() {
     let (hub, feed, now) = (SharedHub::default(), VoiceFeed::default(), Instant::now());
     at(&hub, 1000);
-    let page = subscribe_to(&hub, false, true);
+    let mut page = subscribe_to(&hub, false, true);
     let mate = Speaker { channel: Some("9".into()), ..STEAMID.into() };
     for _ in 0..5 {
         feed.take_in(&hub, &mate, frames(1), Some(0.0), now);
@@ -121,25 +119,25 @@ fn someone_with_no_link_follows_their_channel_when_the_teams_swap_sides() {
     let swapped = stvtf::output::Player { steamid: STEAMID.into(), ..player(7, "a", Team::Blue) };
     publish(&hub, &snapshot(2000, None, vec![swapped]));
     feed.take_in(&hub, &unlinked("77", "coach"), frames(1), Some(0.0), now);
-    assert_eq!(voices(&page).last().unwrap()["team"], "blue");
+    assert_eq!(voices(page.try_iter()).last().unwrap()["team"], "blue");
     let alone = Speaker { channel: None, ..unlinked("78", "caster") };
     feed.take_in(&hub, &alone, frames(1), Some(0.0), now);
-    assert!(voices(&page)[0]["team"].is_null(), "in no channel, on no team");
+    assert!(voices(page.try_iter())[0]["team"].is_null(), "in no channel, on no team");
 }
 
 #[test]
 fn a_tick_standing_still_is_a_pause_though_the_stream_says_none() {
     let (hub, feed, now) = (SharedHub::default(), VoiceFeed::default(), Instant::now());
     at(&hub, 1000);
-    let (page, recorder) = (subscribe_to(&hub, true, true), subscribe_all(&hub));
+    let (mut page, recorder) = (subscribe_to(&hub, true, true), subscribe_all(&hub));
     feed.step(&hub, now);
     assert_eq!(feed.take_in(&hub, &STEAMID.into(), frames(1), None, now + Duration::from_millis(500)), Took::Held { due: 7000 });
     let later = now + Duration::from_secs(2);
     assert_eq!(feed.take_in(&hub, &STEAMID.into(), frames(3), None, later), Took::PauseTalk);
     at(&hub, 1001);
     feed.step(&hub, later);
-    assert_eq!(voices(&page).len(), 0, "no page hears it");
-    assert_eq!(voices(&recorder)[0]["pause"], true);
+    assert_eq!(voices(page.try_iter()).len(), 0, "no page hears it");
+    assert_eq!(voices(recorder.try_iter())[0]["pause"], true);
     assert_eq!(feed.take_in(&hub, &STEAMID.into(), frames(1), None, later), Took::Held { due: 7001 }, "and on it goes");
 }
 
@@ -148,10 +146,10 @@ fn someone_linked_who_is_no_player_is_put_on_one_by_hand_too() {
     // On another account than the one they linked, say.
     let (hub, feed, now) = (SharedHub::default(), VoiceFeed::default(), Instant::now());
     at(&hub, 1000);
-    let page = subscribe_to(&hub, false, true);
+    let mut page = subscribe_to(&hub, false, true);
     let alt = Speaker { steamid: Some("[U:1:99]".into()), ..unlinked("77", "arie") };
     feed.take_in(&hub, &alt, frames(1), Some(0.0), now);
-    assert!(voices(&page)[0]["player"].is_null());
+    assert!(voices(page.try_iter())[0]["player"].is_null());
     let heard = Person {
         voice_id: "77".into(),
         name: "arie".into(),
@@ -163,11 +161,11 @@ fn someone_linked_who_is_no_player_is_put_on_one_by_hand_too() {
     assert_eq!(feed.voices(&hub), [heard]);
     assert!(feed.put_on("77", Some(STEAMID.into())));
     feed.take_in(&hub, &alt, frames(1), Some(0.0), now);
-    let out = voices(&page);
+    let out = voices(page.try_iter());
     assert_eq!((out[0]["player"].as_u64(), out[0]["steamid"].as_str()), (Some(7), Some(STEAMID)));
     assert!(feed.put_on("77", None));
     feed.take_in(&hub, &alt, frames(1), Some(0.0), now);
-    assert_eq!(voices(&page)[0]["steamid"], "[U:1:99]", "their own again");
+    assert_eq!(voices(page.try_iter())[0]["steamid"], "[U:1:99]", "their own again");
 }
 
 #[test]
@@ -197,7 +195,7 @@ fn those_in_the_channel_are_put_on_players_before_they_speak_by_their_names_or_b
         &hub,
         &snapshot(1000, None, vec![playing(7, "^_^ gummy@lan", STEAMID), playing(8, "Aoki", "[U:1:6]"), playing(9, "aoki2", "[U:1:7]")]),
     );
-    let page = subscribe_to(&hub, false, true);
+    let mut page = subscribe_to(&hub, false, true);
     feed.set_roster(
         &hub,
         "c",
@@ -215,14 +213,14 @@ fn those_in_the_channel_are_put_on_players_before_they_speak_by_their_names_or_b
     );
     // A guess counts until someone says otherwise: what they say is that player's.
     feed.take_in(&hub, &unlinked("77", "Gummy"), frames(1), Some(0.0), now);
-    assert_eq!(voices(&page)[0]["player"], 7);
+    assert_eq!(voices(page.try_iter())[0]["player"], 7);
     // Someone says who is who, a player or nobody: confirmed, and no guess comes in its place.
     assert!(feed.put_on("78", Some("[U:1:6]".into())) && feed.put_on("77", None));
     let who: Vec<_> = feed.voices(&hub).into_iter().map(|h| (h.name, h.steamid, h.confirmed)).collect();
     assert_eq!(who[0], ("Gummy".to_string(), None, true));
     assert_eq!(who[1], ("aoki".to_string(), Some("[U:1:6]".to_string()), true));
     feed.take_in(&hub, &unlinked("77", "Gummy"), frames(1), Some(0.0), now);
-    assert!(voices(&page)[0]["player"].is_null(), "said to be no player");
+    assert!(voices(page.try_iter())[0]["player"].is_null(), "said to be no player");
     // Known from before, for someone not placed here: as said by someone.
     feed.set_known_before("79", Put::Player { steamid: "[U:1:7]".into(), confirmed: true });
     feed.set_known_before("78", Put::Player { steamid: "[U:1:99]".into(), confirmed: true });
@@ -236,7 +234,7 @@ fn someone_known_from_before_who_is_not_playing_here_goes_by_their_name_else_as_
     let (hub, feed, now) = (SharedHub::default(), VoiceFeed::default(), Instant::now());
     let playing = |id, name: &str, steamid: &str| stvtf::output::Player { steamid: steamid.into(), ..player(id, name, Team::Red) };
     publish(&hub, &snapshot(1000, None, vec![playing(7, "gummy", STEAMID)]));
-    let page = subscribe_to(&hub, false, true);
+    let mut page = subscribe_to(&hub, false, true);
     feed.set_roster(&hub, "c", [("77".to_string(), "Gummy".to_string()), ("79".to_string(), "dave".to_string())]);
     // Both known as accounts that are not in this match.
     feed.set_known_before("77", Put::Player { steamid: "[U:1:50]".into(), confirmed: true });
@@ -249,7 +247,7 @@ fn someone_known_from_before_who_is_not_playing_here_goes_by_their_name_else_as_
     );
     feed.take_in(&hub, &unlinked("77", "Gummy"), frames(1), Some(0.0), now);
     feed.take_in(&hub, &unlinked("79", "dave"), frames(1), Some(0.0), now);
-    let heard = voices(&page);
+    let heard = voices(page.try_iter());
     assert_eq!((&heard[0]["player"], &heard[1]["steamid"]), (&serde_json::json!(7), &serde_json::json!("[U:1:51]")));
     // The account known joins: theirs from then on, over the guess.
     publish(&hub, &snapshot(1001, None, vec![playing(7, "gummy", STEAMID), playing(8, "smurf", "[U:1:50]")]));
@@ -287,17 +285,17 @@ fn only_a_voice_heard_is_matched() {
 fn someone_matched_by_hand_is_heard_as_that_player_from_then_on() {
     let (hub, feed, now) = (SharedHub::default(), VoiceFeed::default(), Instant::now());
     at(&hub, 1000);
-    let page = subscribe_to(&hub, false, true);
+    let mut page = subscribe_to(&hub, false, true);
     feed.take_in(&hub, &unlinked("77", "arie"), frames(1), None, now);
     feed.put_on("77", Some(STEAMID.into()));
     at(&hub, 7000);
     feed.step(&hub, now);
-    let out = voices(&page);
+    let out = voices(page.try_iter());
     assert_eq!((out[0]["player"].as_u64(), out[0]["steamid"].as_str()), (Some(7), Some(STEAMID)), "what was held too");
     assert_eq!(feed.voices(&hub)[0].steamid.as_deref(), Some(STEAMID));
     feed.put_on("77", None);
     feed.take_in(&hub, &unlinked("77", "arie"), frames(1), Some(0.0), now);
-    assert!(voices(&page)[0]["player"].is_null(), "and no more once unmatched");
+    assert!(voices(page.try_iter())[0]["player"].is_null(), "and no more once unmatched");
 }
 
 #[test]
@@ -305,7 +303,7 @@ fn speech_that_ran_on_is_one_utterance_though_a_post_of_it_waited_on_its_way() {
     let (hub, feed, t0) = (SharedHub::default(), VoiceFeed::default(), Instant::now());
     let ms = Duration::from_millis;
     at(&hub, 1000);
-    let page = subscribe_to(&hub, false, true);
+    let mut page = subscribe_to(&hub, false, true);
     // Ten frames said in a row. The second post waited 250 ms and says so: it came 350 ms
     // after the first.
     feed.take_in(&hub, &STEAMID.into(), frames(5), Some(3.0), t0);
@@ -315,7 +313,7 @@ fn speech_that_ran_on_is_one_utterance_though_a_post_of_it_waited_on_its_way() {
     at(&hub, 1200);
     feed.step(&hub, t0 + ms(3000));
     feed.step(&hub, t0 + ms(3200));
-    let out: usize = voices(&page).iter().map(|v| v["frames"].as_array().map_or(0, Vec::len)).sum();
+    let out: usize = voices(page.try_iter()).iter().map(|v| v["frames"].as_array().map_or(0, Vec::len)).sum();
     assert_eq!(out, 10);
 }
 
@@ -331,14 +329,14 @@ fn each_post_says_its_own_delay_else_it_is_the_usual() {
 fn voice_with_no_delay_is_live_commentary_straight_out_paused_or_not() {
     let (hub, feed, now) = (SharedHub::default(), VoiceFeed::default(), Instant::now());
     at(&hub, 1000);
-    let page = subscribe_to(&hub, false, true);
+    let mut page = subscribe_to(&hub, false, true);
     assert_eq!(feed.take_in(&hub, &"[U:1:99]".into(), frames(2), Some(0.0), now), Took::Live);
-    let out = voices(&page);
+    let out = voices(page.try_iter());
     assert_eq!(out.len(), 1, "at once");
     assert!(out[0]["player"].is_null() && out[0]["tick"] == 1000 && out[0]["injected"] == true, "{out:?}");
     publish(&hub, &Line::Pause(Pause { tick: 1000, paused: true }));
     assert_eq!(feed.take_in(&hub, &"[U:1:99]".into(), frames(1), Some(0.0), now), Took::Live, "casters see the pause too");
-    assert_eq!(voices(&page).len(), 1);
+    assert_eq!(voices(page.try_iter()).len(), 1);
 }
 
 /// A hub on `map`, its stream at `tick`, as a process just connected has it.
@@ -362,15 +360,15 @@ fn what_a_feed_held_as_its_process_stopped_comes_out_of_the_next_at_its_tick() {
     let saved = handed_on(&old, &old_hub, true);
     // The next process is on the stream a little later.
     let (hub, new) = (on("cp_process_f12", 1400), VoiceFeed::default());
-    let page = subscribe_to(&hub, false, true);
+    let mut page = subscribe_to(&hub, false, true);
     assert_eq!(new.adopt(&hub, "old", saved, now), Adopt::Taken);
     assert!(!new.idle(now), "it needs tending");
     at(&hub, 6999);
     new.step(&hub, now);
-    assert_eq!(voices(&page).len(), 0, "not before its tick");
+    assert_eq!(voices(page.try_iter()).len(), 0, "not before its tick");
     at(&hub, 7000);
     new.step(&hub, now);
-    let out = voices(&page);
+    let out = voices(page.try_iter());
     assert_eq!((out.len(), out[0]["tick"].as_u64(), out[0]["name"].as_str()), (1, Some(7000), Some("coach")), "{out:?}");
 }
 
@@ -378,12 +376,12 @@ fn what_a_feed_held_as_its_process_stopped_comes_out_of_the_next_at_its_tick() {
 fn a_feed_saved_as_its_process_stops_takes_no_more_and_lets_nothing_go() {
     let (hub, feed, now) = (on("cp_process_f12", 1000), VoiceFeed::default(), Instant::now());
     feed.take_in(&hub, &STEAMID.into(), frames(1), None, now);
-    let page = subscribe_to(&hub, false, true);
+    let mut page = subscribe_to(&hub, false, true);
     handed_on(&feed, &hub, true);
     assert_eq!(feed.take_in(&hub, &STEAMID.into(), frames(1), None, now), Took::Closed, "the next process has it");
     at(&hub, 7000);
     feed.step(&hub, now);
-    assert_eq!(voices(&page).len(), 0, "the next process plays it");
+    assert_eq!(voices(page.try_iter()).len(), 0, "the next process plays it");
 }
 
 #[test]
@@ -427,9 +425,9 @@ fn pause_talk_handed_on_is_kept_at_the_tick_the_game_stood_still_at() {
     let saved = handed_on(&old, &old_hub, true);
     // The game went on before the next process was there.
     let (hub, new) = (on("cp_process_f12", 1200), VoiceFeed::default());
-    let (page, recorder) = (subscribe_to(&hub, true, true), subscribe_all(&hub));
+    let (mut page, recorder) = (subscribe_to(&hub, true, true), subscribe_all(&hub));
     assert_eq!(new.adopt(&hub, "old", saved, now), Adopt::Taken);
-    assert_eq!(voices(&page).len(), 0, "no page hears it");
-    let kept = voices(&recorder);
+    assert_eq!(voices(page.try_iter()).len(), 0, "no page hears it");
+    let kept = voices(recorder.try_iter());
     assert_eq!((kept.len(), kept[0]["pause"].as_bool(), kept[0]["tick"].as_u64()), (1, Some(true), Some(1000)), "{kept:?}");
 }

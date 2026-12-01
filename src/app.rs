@@ -60,6 +60,8 @@ pub(super) struct App {
     pub(super) streams: Arc<Mutex<HashMap<IpAddr, usize>>>,
     /// Rate limits per client address (`--people-per-address`).
     pub(super) throttle: super::web::throttle::Throttle,
+    /// Cancelled when the server stops: the event streams end, so the connections they are on can.
+    pub(super) ending: tokio_util::sync::CancellationToken,
     pub(super) rooms: super::rooms::registry::Rooms,
     /// Team voice comms.
     pub(super) voice: super::voice::VoiceSetup,

@@ -119,7 +119,7 @@ fn live_on_a_map_over_with_the_next_playing_goes_there_at_once() {
     push_snapshot(&rec, 50);
     a_pass(&room);
     assert_eq!(lock(&room.state).load, 0, "touched: it waits");
-    let page = subscribe(&room.hub, false);
+    let mut page = subscribe(&room.hub, false);
     let _joined: Vec<_> = page.try_iter().collect();
     room.move_to_map(&MapChoice { load: 0 }).unwrap();
     on_map(&room, 1);

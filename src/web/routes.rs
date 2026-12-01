@@ -187,7 +187,7 @@ async fn one_page(v: Visit) -> Answered {
 async fn one_events(v: Visit, Query(q): Query<Stream>) -> Response {
     let Matches::One(hub) = &v.app.matches else { return StatusCode::NOT_FOUND.into_response() };
     match v.app.stream_slot(v.client) {
-        Some(slot) => events::stream(hub, v.gzip, &q, slot),
+        Some(slot) => events::stream(hub, v.gzip, &q, &v.app.ending, slot),
         None => events::too_many_streams(),
     }
 }

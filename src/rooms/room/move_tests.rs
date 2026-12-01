@@ -227,7 +227,7 @@ fn an_admin_moves_the_room_to_the_latest_map_at_live_and_to_an_earlier_one_at_it
     settle(&room);
     let p = playback(&room);
     assert_eq!((p["load"].as_u64(), p["live"].as_bool(), p["paused"].as_bool()), (Some(1), Some(true), Some(false)));
-    let page = subscribe(&room.hub, false);
+    let mut page = subscribe(&room.hub, false);
     room.move_to_map(&MapChoice { load: 0 }).unwrap();
     on_map(&room, 0);
     settle(&room);

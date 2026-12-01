@@ -357,7 +357,7 @@ fn who_is_who_is_said_before_anyone_speaks_by_player_or_by_steam_id() {
     assert!(post(&app, &format!("{page}voice-match"), "", r#"{"discord":"99","player":7}"#).starts_with("HTTP/1.1 400"), "nobody there");
     // What they then say is that player's.
     let said = r#"{"discord":"77","name":"coach","frames":["aA=="],"delay":0}"#;
-    let page_stream = crate::matches::hub::subscribe_to(&m.hub, false, true);
+    let mut page_stream = crate::matches::hub::subscribe_to(&m.hub, false, true);
     assert!(post_voice(&app, &id, Some("k"), said).ends_with("live"));
     assert!(page_stream.try_iter().any(|l| l.contains(r#""player":7"#) && l.contains(r#""type":"voice""#)));
     // The bot gone: nobody is in a channel, and those who never spoke are no longer listed.

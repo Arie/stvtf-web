@@ -128,7 +128,7 @@ pub(super) async fn events(v: Visit, at: MatchAt, Query(q): Query<Stream>) -> An
     answer(move || {
         let m = found(&v, &at)?;
         Ok(match v.app.stream_slot(v.client) {
-            Some(slot) => stream(&m.hub, v.gzip, &q, (slot, Viewer::new(m.clone()))),
+            Some(slot) => stream(&m.hub, v.gzip, &q, &v.app.ending, (slot, Viewer::new(m.clone()))),
             None => too_many_streams(),
         })
     })

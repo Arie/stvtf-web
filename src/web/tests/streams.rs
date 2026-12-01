@@ -169,6 +169,40 @@ fn closing_a_match_stream_frees_its_viewer_and_slot() {
     }
 }
 
+/// A quiet stream notices at once that its client hung up: nothing needs to be sent to it first.
+#[test]
+fn a_quiet_stream_whose_client_hangs_up_frees_its_slot() {
+    let (app, _hub) = one_match();
+    let mut stream = EventStream::open(&app, "GET /events HTTP/1.1\r\n\r\n");
+    stream.read_to("retry:");
+    assert_eq!(app.streams.lock().unwrap().values().sum::<usize>(), 1);
+    drop(stream.client);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.streams.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "the stream outlived its client");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Told to stop (a deploy), the server ends its streams, quiet or gzipped, so it can exit.
+#[test]
+fn streams_end_when_the_server_stops() {
+    let (app, hub) = one_match();
+    for send in ["GET /events HTTP/1.1\r\n\r\n", "GET /events HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n"] {
+        let mut stream = EventStream::open(&app, send);
+        stream.read_to("access-control");
+        publish(&hub, &server("cp_process_f12"));
+        let stopped = Instant::now();
+        drop(stream.served.stop.take());
+        // The body ends, and so does the server.
+        let mut rest = Vec::new();
+        stream.client.read_to_end(&mut rest).unwrap();
+        assert!(rest.ends_with(b"0\r\n\r\n"), "{}", String::from_utf8_lossy(&rest));
+        stream.served.end().unwrap();
+        assert!(stopped.elapsed() < Duration::from_secs(1), "{:?}", stopped.elapsed());
+    }
+}
+
 #[test]
 fn too_many_streams_are_refused_and_not_counted_as_viewers() {
     let loopback: IpAddr = "127.0.0.1".parse().unwrap();

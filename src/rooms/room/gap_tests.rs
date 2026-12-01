@@ -31,7 +31,7 @@ fn push_changing(rec: &Recording) {
 
 /// The kinds of line a page joining the room now is given.
 fn joined_with(room: &Room) -> Vec<String> {
-    let page = subscribe(&room.hub, false);
+    let mut page = subscribe(&room.hub, false);
     page.try_iter()
         .map(|l| serde_json::from_str::<Value>(&l).unwrap())
         .map(|l| l["type"].as_str().unwrap_or_default().to_string())
@@ -92,7 +92,7 @@ fn a_map_that_showed_nothing_yet_is_no_map_to_go_to() {
 #[test]
 fn a_room_following_live_stays_on_its_map_through_a_snapshot_late_behind_the_change() {
     let (room, rec) = live_room_at_live_on("cp_a");
-    let page = subscribe(&room.hub, false);
+    let mut page = subscribe(&room.hub, false);
     let stroke = || read_marker(br#"[{"stroke":1,"by":1,"points":[[0.0,0.0,0.0]]}]"#, 0).remove(&0).unwrap();
     lock(&room.marker.strokes).insert(0, stroke());
     push(&rec, &status("changelevel"), rec.length() + 100);
@@ -197,7 +197,7 @@ fn stvtf_output_saved_as_the_server_changed_map_ends_as_one_without_it() {
 #[test]
 fn a_map_that_goes_on_after_all_plays_on_with_what_came_while_it_seemed_over() {
     let (room, rec) = live_room_at_live_on("cp_a");
-    let page = subscribe(&room.hub, false);
+    let mut page = subscribe(&room.hub, false);
     // Announced, then the same map again (a reconnect): over, its frames tail.
     push_server(&rec, "cp_a");
     assert!(decided(&room, 0));

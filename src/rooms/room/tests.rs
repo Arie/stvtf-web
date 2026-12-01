@@ -24,7 +24,7 @@ fn room(n: u32) -> Arc<Room> {
     Room::start("r".into(), "me", Arc::new(Recording::read(lines.as_bytes(), "test").unwrap()))
 }
 
-pub(super) fn until(what: &str, done: impl Fn() -> bool) {
+pub(super) fn until(what: &str, mut done: impl FnMut() -> bool) {
     let started = Instant::now();
     while !done() {
         assert!(started.elapsed() < Duration::from_secs(5), "waited for {what}");
@@ -62,7 +62,7 @@ fn a_paused_room_publishes_nothing() {
 fn a_seek_reprimes_the_pages() {
     let r = room(10);
     r.control(&Control { paused: Some(true), ..Control::default() }).unwrap();
-    let page = subscribe(&r.hub, false);
+    let mut page = subscribe(&r.hub, false);
     r.control(&Control { seek: Some(60), ..Control::default() }).unwrap();
     until("the seek", || page.try_iter().any(|l| l.contains(r#""type":"seek""#)));
     // Ticks 1 to 4 (0 to 45 ms) are before 60 ms.
@@ -82,7 +82,7 @@ fn the_end_pauses_at_the_length() {
 #[test]
 fn strokes_reach_every_page_and_stay_on_the_map() {
     let r = room(1);
-    let page = subscribe(&r.hub, false);
+    let mut page = subscribe(&r.hub, false);
     r.draw(&Draw { stroke: 7, points: vec![[1.0, 2.0, 0.0], [3.5, -4.0, 16.0]], end: false }, "me").unwrap();
     let line = page.try_iter().find(|l| l.contains(r#""type":"draw""#)).unwrap();
     assert_eq!(&*line, r#"{"by":1,"points":[[1.0,2.0,0.0],[3.5,-4.0,16.0]],"stroke":7,"type":"draw"}"#);
@@ -133,7 +133,7 @@ fn marker_stays_for_pages_that_join_until_cleared() {
     let saved: Saved = serde_json::from_str(&serde_json::to_string(&r.saved()).unwrap()).unwrap();
     let again = Room::restore("r2".into(), saved, r.recording.clone());
     assert_eq!(joined(&again), kept);
-    let page = subscribe(&r.hub, false);
+    let mut page = subscribe(&r.hub, false);
     r.clear("me");
     assert!(page.try_iter().any(|l| &*l == r#"{"by":1,"type":"clear"}"#));
     assert_eq!(&*joined(&r)[0], r#"{"max":8000,"strokes":[],"type":"marker"}"#, "nothing kept, said so");
@@ -151,7 +151,7 @@ fn marker_stays_for_pages_that_join_until_cleared() {
 #[test]
 fn pages_hear_who_is_in_the_room() {
     let r = room(1);
-    let page = subscribe(&r.hub, false);
+    let mut page = subscribe(&r.hub, false);
     let w = r.join("me", Some("coach"), None, true);
     let _v = r.join("you", None, None, true);
     let _overlay = r.join("cast", None, None, false);

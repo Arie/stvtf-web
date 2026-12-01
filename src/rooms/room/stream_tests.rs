@@ -12,8 +12,8 @@ use super::part_tests::{OLD_SAVED_ROOM, playback};
 use super::play::Control;
 use super::state::{Room, StartAt};
 use super::tests::until;
-use crate::matches::hub::subscribe;
 use crate::matches::hub::tests::snapshot;
+use crate::matches::hub::{Page, subscribe};
 use crate::matches::recording::Recording;
 use crate::matches::recording::part_tests::Stream;
 use crate::matches::recording::real_part_tests::viaduct;
@@ -22,7 +22,7 @@ use crate::sync::lock;
 /// Until the player has looked at the room since now: a pass that told its pages where it is (each
 /// second while live) is done.
 pub(super) fn a_pass(room: &Room) {
-    let page = subscribe(&room.hub, false);
+    let mut page = subscribe(&room.hub, false);
     let _joined: Vec<_> = page.try_iter().collect();
     until("a pass", || page.try_iter().any(|l| l.contains(r#""type":"playback""#)));
     drop(lock(&room.state));
@@ -117,7 +117,7 @@ fn a_room_at_live_when_its_map_ends_goes_on_and_one_away_from_it_stays() {
 }
 
 /// The kinds of line `page` was sent before the room's next seek (a move).
-fn sent_before_a_seek(page: &std::sync::mpsc::Receiver<Arc<str>>) -> Vec<String> {
+fn sent_before_a_seek(page: &mut Page) -> Vec<String> {
     let lines = page.try_iter().map(|l| serde_json::from_str::<Value>(&l).unwrap());
     lines.map(|l| l["type"].as_str().unwrap_or_default().to_string()).take_while(|t| t != "seek").collect()
 }
@@ -130,7 +130,7 @@ fn a_room_plays_nothing_of_its_maps_tail_and_moves_after_the_frozen_frame_once_t
     let room = Room::start("r".into(), "me", rec.clone());
     room.viewers.fetch_add(1, Ordering::Relaxed);
     at_live(&room);
-    let page = subscribe(&room.hub, false);
+    let mut page = subscribe(&room.hub, false);
     let _joined: Vec<_> = page.try_iter().collect();
     let mut change = s.change_to_frozen("koth_nucleus");
     assert!(decided(&room, 0));
@@ -143,7 +143,7 @@ fn a_room_plays_nothing_of_its_maps_tail_and_moves_after_the_frozen_frame_once_t
     drop(h);
     s.after_frozen(&mut change, "koth_nucleus", 3, 250, 5);
     on_map(&room, 1);
-    let sent = sent_before_a_seek(&page);
+    let sent = sent_before_a_seek(&mut page);
     assert!(!sent.iter().any(|t| ["status", "server", "world", "snapshot"].contains(&t.as_str())), "{sent:?}");
     assert_eq!(lock(&room.hub).map.as_deref(), Some("koth_nucleus"));
     room.stop();
@@ -157,7 +157,7 @@ fn with_one_signon_a_room_waits_out_the_frozen_frame_and_goes_on_once_there_is_p
     let room = Room::start("r".into(), "me", rec.clone());
     room.viewers.fetch_add(1, Ordering::Relaxed);
     at_live(&room);
-    let page = subscribe(&room.hub, false);
+    let mut page = subscribe(&room.hub, false);
     let _joined: Vec<_> = page.try_iter().collect();
     // `fixed_change`, the frozen frame apart from the play.
     s.status(1.0, "changelevel");
@@ -170,7 +170,7 @@ fn with_one_signon_a_room_waits_out_the_frozen_frame_and_goes_on_once_there_is_p
     s.snapshot(80.0, 250);
     s.play(317, 2);
     on_map(&room, 1);
-    let sent = sent_before_a_seek(&page);
+    let sent = sent_before_a_seek(&mut page);
     assert!(!sent.iter().any(|t| ["status", "server", "world", "snapshot"].contains(&t.as_str())), "{sent:?}");
     let (h, st) = (lock(&room.hub), lock(&room.state));
     assert_eq!((h.map.as_deref(), h.tick(), st.tick), (Some("koth_nucleus"), Some(317 + 67), Some(317 + 67)), "at live");

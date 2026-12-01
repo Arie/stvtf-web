@@ -148,6 +148,7 @@ pub(crate) fn app(matches: Matches) -> TestApp {
         cameras: cameras::Cameras::default(),
         streams: Arc::default(),
         throttle: web::throttle::Throttle::default(),
+        ending: tokio_util::sync::CancellationToken::new(),
         rooms: rooms::registry::Rooms::default(),
         voice: voice::VoiceSetup::default(),
     }))
