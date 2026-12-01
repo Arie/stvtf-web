@@ -221,10 +221,10 @@ fn the_marker_waits_for_tf2_clients_and_then_goes_to_the_relay_as_it_changes() {
     let (room, _page, _dir) = relayed_room(&relays);
     room.set_ink("me", "#ff0000").unwrap();
     room.draw(&stroke(1, 100.0), "me").unwrap();
-    assert!(room.marker.dirty.load(Ordering::Relaxed), "nobody in TF2 to show it to");
+    assert!(room.inner().marker.dirty, "nobody in TF2 to show it to");
     tf2_clients(&relays, &room, 1);
     room.tend_relay();
-    assert!(!room.marker.dirty.load(Ordering::Relaxed));
+    assert!(!room.inner().marker.dirty);
     let beams = |keep: &Value| keep["beams"].as_array().unwrap().clone();
     let first = beams(&relays.hears("keep", |_| true));
     assert_ne!(first, Vec::<Value>::new());

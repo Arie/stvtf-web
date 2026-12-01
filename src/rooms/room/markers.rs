@@ -2,12 +2,11 @@
 //! comes back to it.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::Ordering;
 
 use super::Room;
 use super::drawing::{Kept, kept_line};
+use super::state::MarkerState;
 use crate::matches::hub::announce;
-use crate::sync::lock;
 
 /// The marker's strokes, by the number of the map (part) they were drawn on.
 pub(crate) type Markers = BTreeMap<usize, Vec<Kept>>;
@@ -22,28 +21,34 @@ pub(crate) fn read_marker(bytes: &[u8], latest: usize) -> Markers {
     serde_json::from_slice(bytes).unwrap_or_default()
 }
 
+impl MarkerState {
+    /// The strokes of the map pages and the relay were last told.
+    pub(super) fn current(&self) -> &[Kept] {
+        self.strokes.get(&self.load).map_or(&[], Vec::as_slice)
+    }
+}
+
 impl Room {
     /// The strokes of the map pages and the relay were last told.
     pub(super) fn current_marker(&self) -> Vec<Kept> {
-        let all = lock(&self.marker.strokes);
-        all.get(&self.marker.load.load(Ordering::Relaxed)).cloned().unwrap_or_default()
+        self.inner().marker.current().to_vec()
     }
 
     /// The room is on map `n`: its pages are told that map's marker, its relay is handed it.
     pub(super) fn show_marker(&self, n: usize) {
-        let all = lock(&self.marker.strokes);
-        if self.marker.load.swap(n, Ordering::Relaxed) == n {
+        let mut inner = self.inner();
+        if std::mem::replace(&mut inner.marker.load, n) == n {
             return;
         }
-        announce(&self.hub, "marker", &kept_line(all.get(&n).map_or(&[], Vec::as_slice)));
-        drop(all);
+        announce(&self.hub, "marker", &kept_line(inner.marker.current()));
+        drop(inner);
         self.keep_marker();
     }
 
     /// Drops the markers of the maps the recording's trim dropped (the oldest go first).
     pub(super) fn trim_markers(&self) {
         let Some(first) = self.recording.parts().first().map(|p| p.load) else { return };
-        let mut all = lock(&self.marker.strokes);
+        let all = &mut self.inner().marker.strokes;
         if all.keys().next().is_some_and(|n| *n < first) {
             all.retain(|n, _| *n >= first);
         }

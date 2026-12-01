@@ -1,6 +1,5 @@
 //! A room's relay to TF2 clients: started while someone is on a page, told where the room is.
 
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -99,7 +98,7 @@ impl Room {
                     r.keep_names(inner.names.for_tf2());
                     r.keep_score(score);
                     inner.relay.current = Some(r);
-                    self.marker.dirty.store(true, Ordering::Relaxed);
+                    inner.marker.dirty = true;
                 }
             }
             Ok(None) => {}

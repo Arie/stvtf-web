@@ -2,7 +2,6 @@
 
 use std::collections::VecDeque;
 use std::sync::MutexGuard;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
@@ -330,7 +329,8 @@ impl Room {
         // Every move between maps ends here: a follow of a player ends, the relay's camera leaves
         // its spot, and the marker shown is that of the new map.
         let n = self.part(st).load;
-        if self.marker.load.load(Ordering::Relaxed) != n {
+        let moved = self.inner().marker.load != n;
+        if moved {
             self.end_follow();
             self.leave_spot();
         }

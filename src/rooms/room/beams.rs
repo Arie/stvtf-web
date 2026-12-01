@@ -4,14 +4,15 @@
 //! refresh.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use anyhow::{Result, bail};
 use stvtf::relay::{Beam, Light, Note};
 
 use super::Room;
 use super::drawing::Kept;
+use super::state::Inner;
 use crate::maps::drape::{self, Drape, Ground, Piece};
+use crate::rooms::people::People;
 use crate::sync::lock;
 
 /// The pages' inks for those who picked none (`app/room/telestrator.js`).
@@ -36,80 +37,72 @@ const MAX_MARKER_BEAMS: usize = 1200;
 /// as they run out.
 const KEPT_LIFE: f32 = 0.0;
 
+/// `marker` as TF2 shows it, on `ground` (none while no TF2 clients are in to see it); refused
+/// when it is more than TF2 shows.
+pub(super) fn marker_in_tf2(ground: Option<&Ground>, marker: &[Kept], people: &People) -> Result<Option<Vec<Beam>>> {
+    let Some(ground) = ground else { return Ok(None) };
+    let all = marker_beams(ground, marker, people);
+    if all.len() > MAX_MARKER_BEAMS {
+        bail!("TF2 cannot show more marker: clear it first.");
+    }
+    Ok(Some(all))
+}
+
+/// `marker` as beams, each stroke in the ink it was drawn in, a finished one with its
+/// arrowhead.
+fn marker_beams(ground: &Ground, marker: &[Kept], people: &People) -> Vec<Beam> {
+    let mut all = Vec::new();
+    for k in marker {
+        let ink = k.ink.as_deref().and_then(rgb).unwrap_or_else(|| ink_of(people, k.by));
+        if let Some(arc) = &k.arc {
+            all.extend(super::arc::arc_beams(arc, ink, KEPT_LIFE));
+            continue;
+        }
+        if k.note.is_some() || k.light.is_some() {
+            continue;
+        }
+        if let Some(center) = k.circle {
+            all.extend(super::circle::circle_beams(center, ink, KEPT_LIFE));
+            continue;
+        }
+        let pieces = Drape::new().push(ground, &k.points);
+        all.extend(beams(&pieces, ink, KEPT_LIFE));
+        if let Some(&[x, y, _]) = k.points.last().filter(|_| !k.open) {
+            all.extend(heads(&ends(&pieces, [x, y]), ink, KEPT_LIFE));
+        }
+    }
+    all
+}
+
 impl Room {
-    /// `marker` as TF2 shows it, while TF2 clients are in to see it; refused when it is more than
-    /// TF2 shows.
-    pub(super) fn marker_in_tf2(&self, marker: &[Kept]) -> Result<Option<Vec<Beam>>> {
-        let Some(ground) = self.ground_for_relay() else { return Ok(None) };
-        let all = self.marker_beams(&ground, marker);
-        if all.len() > MAX_MARKER_BEAMS {
-            bail!("TF2 cannot show more marker: clear it first.");
-        }
-        Ok(Some(all))
-    }
-
-    /// `marker` as beams, each stroke in the ink it was drawn in, a finished one with its
-    /// arrowhead.
-    fn marker_beams(&self, ground: &Ground, marker: &[Kept]) -> Vec<Beam> {
-        let mut all = Vec::new();
-        for k in marker {
-            let ink = k.ink.as_deref().and_then(rgb).unwrap_or_else(|| self.ink_now(k.by));
-            if let Some(arc) = &k.arc {
-                all.extend(super::arc::arc_beams(arc, ink, KEPT_LIFE));
-                continue;
-            }
-            if k.note.is_some() || k.light.is_some() {
-                continue;
-            }
-            if let Some(center) = k.circle {
-                all.extend(super::circle::circle_beams(center, ink, KEPT_LIFE));
-                continue;
-            }
-            let pieces = Drape::new().push(ground, &k.points);
-            all.extend(beams(&pieces, ink, KEPT_LIFE));
-            if let Some(&[x, y, _]) = k.points.last().filter(|_| !k.open) {
-                all.extend(heads(&ends(&pieces, [x, y]), ink, KEPT_LIFE));
-            }
-        }
-        all
-    }
-
     /// Hands the relay the marker as it is now, once TF2 clients are in to see it; until then it
     /// waits.
     pub(super) fn keep_marker(&self) {
-        let strokes = self.current_marker();
-        let beams = self.ground_for_relay().map(|ground| {
-            let mut all = self.marker_beams(&ground, &strokes);
+        // Read before the lock: it may read the map's geometry.
+        let ground = self.ground_for_relay();
+        let mut guard = self.inner();
+        let inner = &mut *guard;
+        let strokes = inner.marker.current();
+        let beams = ground.map(|ground| {
+            let mut all = marker_beams(&ground, strokes, &inner.people);
             // A marker from before TF2 clients came in can be more than they are shown.
             all.truncate(MAX_MARKER_BEAMS);
             all
         });
-        self.hand_marker(beams, super::note::tf2_notes(&strokes), super::light::tf2_light(&strokes));
-    }
-
-    /// Hands the relay the marker's `beams`, or (None, or no relay yet) leaves it to hand over
-    /// once it can.
-    pub(super) fn hand_marker(&self, beams: Option<Vec<Beam>>, notes: Vec<Note>, light: Option<Light>) {
-        self.marker.dirty.store(true, Ordering::Relaxed);
-        if let Some(beams) = beams
-            && let Some(r) = &self.inner().relay.current
-        {
-            r.keep(beams);
-            r.keep_notes(notes);
-            r.keep_light(light);
-            self.marker.dirty.store(false, Ordering::Relaxed);
-        }
+        let (notes, light) = (super::note::tf2_notes(strokes), super::light::tf2_light(strokes));
+        inner.hand_marker(beams, notes, light);
     }
 
     /// Hands the relay the marker if it has changed since it last could.
     pub(super) fn keep_marker_if_changed(&self) {
-        if self.marker.dirty.load(Ordering::Relaxed) {
+        let dirty = self.inner().marker.dirty;
+        if dirty {
             self.keep_marker();
         }
     }
 
     /// The map's floors, when TF2 clients are in the relay to show strokes to.
-    fn ground_for_relay(&self) -> Option<Arc<Ground>> {
+    pub(super) fn ground_for_relay(&self) -> Option<Arc<Ground>> {
         if self.relay_clients() == 0 {
             return None;
         }
@@ -130,8 +123,30 @@ impl Room {
 
     /// The ink of person `by` now: the one they picked, or the one the pages give their number.
     pub(super) fn ink_now(&self, by: u32) -> [u8; 3] {
-        self.inner().people.ink_of(by).and_then(rgb).unwrap_or(INKS[(by.max(1) as usize - 1) % INKS.len()])
+        ink_of(&self.inner().people, by)
     }
+}
+
+impl Inner {
+    /// Hands the relay the marker's `beams`, or (None, or no relay yet) leaves it to hand over
+    /// once it can.
+    pub(super) fn hand_marker(&mut self, beams: Option<Vec<Beam>>, notes: Vec<Note>, light: Option<Light>) {
+        self.marker.dirty = true;
+        if let Some(beams) = beams
+            && let Some(r) = &self.relay.current
+        {
+            r.keep(beams);
+            r.keep_notes(notes);
+            r.keep_light(light);
+            self.marker.dirty = false;
+        }
+    }
+}
+
+/// The ink of person `by` among `people`: the one they picked, or the one the pages give their
+/// number.
+fn ink_of(people: &People, by: u32) -> [u8; 3] {
+    people.ink_of(by).and_then(rgb).unwrap_or(INKS[(by.max(1) as usize - 1) % INKS.len()])
 }
 
 /// A beam of `ink` from `from` to `to`, shown for `life` seconds, its texture running at `speed`.

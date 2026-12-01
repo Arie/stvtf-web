@@ -1,16 +1,15 @@
 //! Drawing on a room's map: the marker's strokes, kept until cleared.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::Room;
+use super::beams::marker_in_tf2;
 use super::note::MAX_NOTES;
 use super::state::on_map;
 use crate::matches::hub::send_keeping;
-use crate::sync::lock;
 
 /// Most points in one drawing request.
 pub(super) const MAX_POINTS: usize = 256;
@@ -105,9 +104,12 @@ impl Room {
     /// marker as it was, when it then holds more points or notes than it may, or more than TF2
     /// shows.
     pub(super) fn change_marker(&self, change: impl FnOnce(&mut Vec<Kept>) -> Arc<str>) -> Result<()> {
-        let mut all = lock(&self.marker.strokes);
-        // The map the pages were told of, read under the marker's lock: a move changes it there.
-        let marker = all.entry(self.marker.load.load(Ordering::Relaxed)).or_default();
+        // Read before the lock: it may read the map's geometry.
+        let ground = self.ground_for_relay();
+        let mut guard = self.inner();
+        let inner = &mut *guard;
+        // The map the pages were told of, read under the lock: a move changes it there.
+        let marker = inner.marker.strokes.entry(inner.marker.load).or_default();
         let before = marker.clone();
         let line = change(marker);
         if marker.iter().map(|k| k.points.len()).sum::<usize>() > MAX_KEPT_POINTS {
@@ -118,11 +120,11 @@ impl Room {
             *marker = before;
             bail!("At most {MAX_NOTES} notes: clear them first.");
         }
-        let beams = self.marker_in_tf2(marker).inspect_err(|_| *marker = before)?;
+        let beams = marker_in_tf2(ground.as_deref(), marker, &inner.people).inspect_err(|_| *marker = before)?;
         send_keeping(&self.hub, &line, "marker", kept_line(marker));
         let (notes, light) = (super::note::tf2_notes(marker), super::light::tf2_light(marker));
-        drop(all);
-        self.hand_marker(beams, notes, light);
+        inner.hand_marker(beams, notes, light);
+        drop(guard);
         self.stop_following_live();
         Ok(())
     }
@@ -131,10 +133,11 @@ impl Room {
     pub(crate) fn clear(&self, guest: &str) {
         let by = self.id_of(guest);
         let line = serde_json::json!({ "type": "clear", "by": by }).to_string().into();
-        let mut all = lock(&self.marker.strokes);
-        all.remove(&self.marker.load.load(Ordering::Relaxed));
+        let mut inner = self.inner();
+        let load = inner.marker.load;
+        inner.marker.strokes.remove(&load);
         send_keeping(&self.hub, &line, "marker", kept_line(&[]));
-        drop(all);
+        drop(inner);
         self.keep_marker();
         self.stop_following_live();
     }

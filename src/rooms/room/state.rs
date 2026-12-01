@@ -1,7 +1,6 @@
 //! A room: what it plays, who is in it, and what they draw and say.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -43,8 +42,6 @@ pub(crate) struct Room {
     pub(super) offer: OnceLock<Offer>,
     /// Where the maps' geometry is kept: the floors arcs and the relay's strokes are laid on.
     pub(super) maps: OnceLock<std::path::PathBuf>,
-    /// The permanent marker, and the map whose marker the pages and the relay were last told.
-    pub(super) marker: MarkerState,
     /// The voice handed to its relay, whether it has one or not.
     #[cfg(test)]
     pub(super) relayed: Mutex<Vec<stvtf::relay::VoiceIn>>,
@@ -74,6 +71,8 @@ pub(crate) struct Inner {
     pub(super) names: Names,
     /// The scores its admins gave its games.
     pub(super) scores: Scores,
+    /// The permanent marker, and the map whose marker the pages and the relay were last told.
+    pub(super) marker: MarkerState,
 }
 
 /// A room's relay, while the room is open and someone has been on a page of it, and what was
@@ -94,11 +93,11 @@ pub(super) struct RelayState {
 
 /// A room's permanent marker strokes, by the map they are on.
 pub(super) struct MarkerState {
-    pub(super) strokes: Mutex<Markers>,
+    pub(super) strokes: Markers,
     /// The map whose marker the pages and the relay were last told (the one drawings land on).
-    pub(super) load: AtomicUsize,
+    pub(super) load: usize,
     /// The marker changed since the relay was last handed it.
-    pub(super) dirty: AtomicBool,
+    pub(super) dirty: bool,
 }
 
 /// Who leads the view: the admin's number, their page, and the kind of view it chose. Saved as
@@ -247,7 +246,7 @@ impl Room {
         if !saved.marker.is_empty() {
             markers.entry(watchable).or_insert(saved.marker);
         }
-        *lock(&room.marker.strokes) = markers;
+        room.inner().marker.strokes = markers;
         announce(&room.hub, "marker", &kept_line(&room.current_marker()));
         room.announce_people(&room.inner().people);
         room
@@ -278,13 +277,13 @@ impl Room {
                 cameras: cameras::Kept::default(),
                 names: Names::default(),
                 scores: Scores::default(),
+                marker: MarkerState { strokes: Markers::new(), load, dirty: true },
             }),
             recording,
             state: Mutex::new(state),
             wake: Condvar::new(),
             offer: OnceLock::new(),
             maps: OnceLock::new(),
-            marker: MarkerState { strokes: Mutex::new(Markers::new()), load: AtomicUsize::new(load), dirty: AtomicBool::new(true) },
             #[cfg(test)]
             relayed: Mutex::new(Vec::new()),
         });
@@ -309,7 +308,7 @@ impl Room {
             leader: inner.leader.clone(),
             view: inner.view.as_deref().map(str::to_string),
             marker: Vec::new(),
-            markers: lock(&self.marker.strokes).clone(),
+            markers: inner.marker.strokes.clone(),
             relay: inner.relay.was.clone(),
             load: Some(st.load),
             follows_live: st.follows_live,
