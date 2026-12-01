@@ -19,8 +19,8 @@
 //! suggestion: shown as one, and it never takes the place of the surer.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::path::Path;
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,14 +28,11 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::ids::{is_snowflake, is_voice_id, parse_steamid};
-use crate::files::write_atomic;
+use crate::replicated::{self, Home, Replicated};
 use crate::report::fault;
 use crate::sync::lock;
 
 const FILE: &str = "voice-who.json";
-/// How often the list's home is asked what changed, and how long it gets to answer.
-const ASK_EVERY: Duration = Duration::from_secs(30);
-pub(crate) const TIMEOUT: Duration = Duration::from_secs(5);
 /// How long what the sites said of someone stands before they are asked again: for a link, and
 /// for no link.
 const LINK_FOR: Duration = Duration::from_hours(24);
@@ -140,8 +137,7 @@ pub(crate) struct Site {
 }
 
 struct Inner {
-    file: Option<PathBuf>,
-    kept: Mutex<WhoList>,
+    kept: Replicated<WhoList>,
     home: Option<HomeClient>,
     /// The sites asked who a Discord user is.
     sites: Vec<Site>,
@@ -163,12 +159,11 @@ impl Default for WhoIsWho {
 
 /// The list as read from the store: as kept now, or in the older form (each id and its
 /// `SteamID`).
-fn read(file: &Path) -> Option<WhoList> {
-    let data = std::fs::read(file).ok()?;
-    if let Ok(kept) = serde_json::from_slice::<WhoList>(&data) {
+fn read(data: &[u8]) -> Option<WhoList> {
+    if let Ok(kept) = serde_json::from_slice::<WhoList>(data) {
         return Some(kept);
     }
-    let old: HashMap<String, String> = serde_json::from_slice(&data).ok()?;
+    let old: HashMap<String, String> = serde_json::from_slice(data).ok()?;
     let untold = old.keys().cloned().collect();
     let known = old
         .into_iter()
@@ -179,10 +174,9 @@ fn read(file: &Path) -> Option<WhoList> {
 
 /// Asks the stv.tf at `url` with the bot's `key`.
 fn over_http(url: &str, key: &str) -> HomeClient {
-    let (url, bearer) = (url.trim_end_matches('/').to_string(), format!("Bearer {key}"));
-    let agent = crate::asking::agent(TIMEOUT);
+    let home = Home::new(url, key);
     Box::new(move |method, path, body| {
-        let ask = agent.request(method, &format!("{url}{path}")).set("Authorization", &bearer);
+        let ask = home.request(method, path);
         let answer = match body {
             Some(body) => ask.set("Content-Type", "application/json").send_string(body),
             None => ask.call(),
@@ -199,10 +193,9 @@ impl WhoIsWho {
     }
 
     fn asking(dir: Option<&Path>, home: Option<HomeClient>, sites: Vec<Site>) -> Self {
-        let file = dir.map(|d| d.join(FILE));
-        let kept = file.as_deref().and_then(read).unwrap_or_default();
+        let kept = Replicated::open(dir, FILE, read);
         let (wanted, looked) = Default::default();
-        Self(Arc::new(Inner { file, kept: Mutex::new(kept), home, sites, wanted, looked, said: Mutex::new(None) }))
+        Self(Arc::new(Inner { kept, home, sites, wanted, looked, said: Mutex::new(None) }))
     }
 
     /// Keeps the list the same as its home's from here on, and asks the sites, if it has any.
@@ -213,32 +206,28 @@ impl WhoIsWho {
         let (tx, rx) = std::sync::mpsc::channel();
         *lock(&self.0.said) = Some(tx);
         let list = self.clone();
-        std::thread::spawn(move || list.run(&rx));
+        replicated::keep_up("voice-who", Some(rx), move || list.step());
     }
 
-    fn run(&self, said: &Receiver<()>) {
+    /// Asks the sites about those wanted, then keeps up with the home.
+    fn step(&self) {
         loop {
-            loop {
-                let Some(who) = lock(&self.0.wanted).pop_front() else { break };
-                self.ask_sites(&who);
-            }
-            if let Err(e) = self.sync() {
-                tracing::warn!("who is who not kept up: {e:#}");
-            }
-            if said.recv_timeout(ASK_EVERY) == Err(RecvTimeoutError::Disconnected) {
-                return;
-            }
+            let Some(who) = lock(&self.0.wanted).pop_front() else { break };
+            self.ask_sites(&who);
+        }
+        if let Err(e) = self.sync() {
+            tracing::warn!("who is who not kept up: {e:#}");
         }
     }
 
     #[cfg(test)]
     fn get(&self, who: &str) -> Option<String> {
-        lock(&self.0.kept).known.get(who)?.steamid.clone()
+        self.0.kept.lock().known.get(who)?.steamid.clone()
     }
 
     /// Whom `who` is known as from before, and how sure that is.
     pub(crate) fn recall(&self, who: &str) -> Option<Recalled> {
-        let kept = lock(&self.0.kept);
+        let kept = self.0.kept.lock();
         let known = kept.known.get(who)?;
         Some(match &known.steamid {
             Some(steamid) => Recalled::Player { steamid: steamid.clone(), sure: known.certainty() >= Certainty::Site },
@@ -257,9 +246,7 @@ impl WhoIsWho {
     }
 
     fn save(&self, kept: &WhoList) {
-        if let Some(file) = &self.0.file
-            && let Err(e) = write_atomic(file, serde_json::json!(kept).to_string().as_bytes())
-        {
+        if let Err(e) = self.0.kept.save(kept) {
             fault!("who is who not kept: {e}");
         }
     }
@@ -268,7 +255,7 @@ impl WhoIsWho {
     /// `caster` or by a match's starter: kept, and told to the list's home, unless someone surer
     /// said otherwise.
     pub(crate) fn remember(&self, who: &str, steamid: Option<&str>, name: &str, caster: bool) {
-        let mut kept = lock(&self.0.kept);
+        let mut kept = self.0.kept.lock();
         let by = if caster { CASTER } else { "" };
         if kept.yields(who, if caster { Certainty::Caster } else { Certainty::Starter }) && self.put(&mut kept, who, steamid, name, "", by)
         {
@@ -356,7 +343,7 @@ impl WhoIsWho {
     /// not over a caster's word; with none, one kept from a site is nobody again. Whether that
     /// changed anything.
     fn take_site_answer(&self, who: &str, link: Option<(&str, &str)>) -> bool {
-        let mut kept = lock(&self.0.kept);
+        let mut kept = self.0.kept.lock();
         let before = kept.known.get(who);
         let changed = match link {
             Some((src, steamid)) => {
@@ -381,7 +368,7 @@ impl WhoIsWho {
 
     /// What another stv.tf says was said there, or taken in from its site (`src`).
     pub(crate) fn take_from_region(&self, who: &str, steamid: Option<&str>, name: &str, src: &str, by: &str) {
-        let mut kept = lock(&self.0.kept);
+        let mut kept = self.0.kept.lock();
         if kept.yields(who, Certainty::of(src, by)) && self.put(&mut kept, who, steamid, name, src, by) {
             self.save(&kept);
         }
@@ -389,7 +376,7 @@ impl WhoIsWho {
 
     /// What was said since version `since`, and the version now.
     pub(crate) fn since(&self, since: u64) -> (u64, Vec<serde_json::Value>) {
-        let kept = lock(&self.0.kept);
+        let kept = self.0.kept.lock();
         let changed = kept
             .known
             .iter()
@@ -403,22 +390,22 @@ impl WhoIsWho {
     fn sync(&self) -> Result<()> {
         let Some(ask) = &self.0.home else { return Ok(()) };
         let untold: Vec<(String, Known)> = {
-            let kept = lock(&self.0.kept);
+            let kept = self.0.kept.lock();
             kept.untold.iter().filter_map(|id| Some((id.clone(), kept.known.get(id)?.clone()))).collect()
         };
         for (id, known) in untold {
             let body =
                 serde_json::json!({ "id": id, "steamid": known.steamid, "name": known.name, "src": known.src, "by": known.by }).to_string();
             ask("POST", "/voice/known", Some(&body))?;
-            let mut kept = lock(&self.0.kept);
+            let mut kept = self.0.kept.lock();
             // Said anew meanwhile: told the next time.
             if kept.known.get(&id) == Some(&known) {
                 kept.untold.remove(&id);
             }
         }
-        let had = lock(&self.0.kept).had;
+        let had = self.0.kept.lock().had;
         let theirs: HomeChanges = serde_json::from_str(&ask("GET", &format!("/voice/known?since={had}"), None)?)?;
-        let mut kept = lock(&self.0.kept);
+        let mut kept = self.0.kept.lock();
         if theirs.known.is_empty() && kept.had == theirs.version {
             return Ok(());
         }

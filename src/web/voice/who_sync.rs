@@ -9,8 +9,9 @@ use axum::response::{IntoResponse, Response};
 
 use super::incoming::is_key;
 use crate::app::App;
+use crate::replicated::TIMEOUT;
 use crate::voice::ids::{is_voice_id, parse_steamid};
-use crate::voice::who::{CASTER, MAX_NAME, RegionEntry, Site, TIMEOUT};
+use crate::voice::who::{CASTER, MAX_NAME, RegionEntry, Site};
 use crate::web::token::Keys;
 
 /// The site at `home` (as a stv.tf's `--home`), asked with tokens sealed with `keys`.
