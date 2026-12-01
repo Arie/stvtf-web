@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 
 use super::ids::{STEAM64_BASE, is_snowflake};
-use crate::maps::cache::write_atomic;
+use crate::files::write_atomic;
 use crate::report::fault;
 use crate::sync::lock;
 

@@ -11,7 +11,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::session::Session;
-use crate::maps::cache::write_atomic;
+use crate::files::write_atomic;
 use crate::matches::recording::{Save, Sink};
 use crate::report::fault;
 use crate::sync::lock;

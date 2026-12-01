@@ -7,6 +7,7 @@
 mod app;
 mod cameras;
 mod cli;
+mod files;
 mod housekeeping;
 mod leagues;
 mod log;

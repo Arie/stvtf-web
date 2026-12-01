@@ -23,7 +23,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::app::is_name;
-use crate::maps::cache::write_atomic;
+use crate::files::write_atomic;
 use crate::report::fault;
 use crate::sync::lock;
 

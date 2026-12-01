@@ -28,7 +28,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::ids::{is_snowflake, is_voice_id, parse_steamid};
-use crate::maps::cache::write_atomic;
+use crate::files::write_atomic;
 use crate::report::fault;
 use crate::sync::lock;
 
