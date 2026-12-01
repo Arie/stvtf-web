@@ -117,6 +117,10 @@ export function renderList(list) {
   )
     return void (list.dataset.stale = "1");
   delete list.dataset.stale;
+  // A slider in use from the keyboard keeps its focus in the new list, or the next arrow key would
+  // go to the page and jump in the match.
+  const range = /** @type {HTMLInputElement | null} */ (list.querySelector("input[type=range]:focus"));
+  const focused = range?.dataset.volume;
   if (view) {
     list.dataset.shape = "";
     return void list.replaceChildren(...view());
@@ -144,6 +148,8 @@ export function renderList(list) {
     parts.push(group, ...people.map(row));
   }
   list.replaceChildren(...parts, ...extras.flatMap(more => more()));
+  if (focused)
+    /** @type {HTMLElement | null} */ (list.querySelector(`[data-volume="${CSS.escape(focused)}"]`))?.focus();
   markTalking(list);
 }
 
