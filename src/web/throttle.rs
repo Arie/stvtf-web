@@ -72,7 +72,10 @@ pub(super) async fn limited(State((app, kind)): State<(Shared, Kind)>, request: 
     match client.map_or(Ok(()), |c| app.throttle.take(kind, c)) {
         Ok(()) => next.run(request).await,
         Err(wait) => {
-            (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, (wait.as_secs() + 1).to_string())], "Slow down").into_response()
+            // Its body is not read: the connection closes after, so the client is told to not reuse
+            // it, or its next request there fails.
+            let headers = [(header::RETRY_AFTER, (wait.as_secs() + 1).to_string()), (header::CONNECTION, "close".to_string())];
+            (StatusCode::TOO_MANY_REQUESTS, headers, "Slow down").into_response()
         }
     }
 }
