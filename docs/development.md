@@ -89,7 +89,9 @@ npm run test:browser    # after cargo build and `npx playwright-core install --o
   is in the parts, tests in files of their own.
 - `src/main.rs`: `main`; `app.rs`: the app all share; `start.rs`: start-up; `housekeeping.rs`:
   what is done every so often; `src/cli.rs`: the command line; `src/log.rs`: what the server
-  says of itself (`--logs`).
+  says of itself (`--logs`); `files.rs`: files written whole; `asking.rs`: the HTTP agent for
+  other sites; `replicated.rs`: a document the home stv.tf holds for all (the cameras, who is
+  who).
 - `src/web/`: HTTP, on axum and tower-http. `server.rs`: `axum::serve` and the layers (CORS,
   CSRF, frames, limits, compression, tracing); `routes.rs`: the routes; `asked.rs`: our
   extractors and typed queries; `pages.rs`: the askama templates in `templates/`; `assets.rs`:
