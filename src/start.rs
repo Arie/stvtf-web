@@ -137,49 +137,40 @@ pub(super) fn matches(options: &Options, keys: Option<&Arc<super::web::token::Ke
 }
 
 /// Who is who in a team's voice channel. The list is kept in the store, and kept the same as the
-/// one on the stv.tf that holds it for all regions (`STVTF_VOICE_HOME`, unset on that one
-/// itself). Where voice is taken in and the sites share a key, the sites are asked who a Discord
-/// user is (`STVTF_LINK_SITES`, each as `--home`; else `--home` itself).
+/// one on the stv.tf that holds it for all regions (`--voice-home`, unset on that one itself).
+/// Where voice is taken in and the sites share a key, the sites are asked who a Discord user is
+/// (`--link-sites`, each as `--home`; else `--home` itself).
 pub(super) fn who_is_who(
     options: &Options,
     keys: Option<&Arc<super::web::token::Keys>>,
     voice_key: Option<&str>,
 ) -> super::voice::who::WhoIsWho {
-    let home = std::env::var("STVTF_VOICE_HOME").ok().filter(|u| !u.is_empty());
-    let sites = std::env::var("STVTF_LINK_SITES").ok().filter(|l| !l.is_empty()).or_else(|| options.home.clone()).unwrap_or_default();
     let sites: Vec<_> = match (keys, voice_key) {
-        (Some(keys), Some(_)) => {
-            sites.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| super::web::voice::who_sync::site(s, keys.clone())).collect()
-        }
+        (Some(keys), Some(_)) => options.link_sites.iter().map(|s| super::web::voice::who_sync::site(s, keys.clone())).collect(),
         _ => Vec::new(),
     };
-    super::voice::who::WhoIsWho::new(options.sessions.as_deref(), home.as_deref().zip(voice_key), sites)
+    super::voice::who::WhoIsWho::new(options.sessions.as_deref(), options.voice_home.as_deref().zip(voice_key), sites)
 }
 
 /// The cameras casters placed on maps: kept in the store, and kept the same as those on the
-/// stv.tf that holds who is who (`STVTF_VOICE_HOME`).
+/// stv.tf that holds who is who (`--voice-home`).
 pub(super) fn cameras(options: &Options, voice_key: Option<&str>) -> super::cameras::Cameras {
-    let home = std::env::var("STVTF_VOICE_HOME").ok().filter(|u| !u.is_empty());
-    super::cameras::Cameras::new(options.sessions.as_deref(), home.as_deref().zip(voice_key))
+    super::cameras::Cameras::new(options.sessions.as_deref(), options.voice_home.as_deref().zip(voice_key))
 }
 
 /// The sites asked for their league's names of players: the same sites that are asked who a
 /// Discord user is.
 pub(super) fn leagues(options: &Options, keys: Option<&Arc<super::web::token::Keys>>) -> super::leagues::Leagues {
-    let sites = std::env::var("STVTF_LINK_SITES").ok().filter(|l| !l.is_empty()).or_else(|| options.home.clone()).unwrap_or_default();
     let Some(keys) = keys else { return super::leagues::Leagues::default() };
-    super::leagues::Leagues::new(
-        sites.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| super::leagues::site(s, keys.clone())).collect(),
-    )
+    super::leagues::Leagues::new(options.link_sites.iter().map(|s| super::leagues::site(s, keys.clone())).collect())
 }
 
-/// The organiser's key (`STVTF_ADMIN_KEY`): only where no site signs people in (`site_keyed`).
-pub(super) fn admin_key(site_keyed: bool) -> Result<Option<String>> {
-    let key = std::env::var("STVTF_ADMIN_KEY").ok().filter(|k| !k.is_empty());
-    if site_keyed && key.is_some() {
+/// The organiser's key (`--admin-key`): only where no site signs people in (`site_keyed`).
+pub(super) fn admin_key(options: &Options, site_keyed: bool) -> Result<Option<String>> {
+    if site_keyed && options.admin_key.is_some() {
         anyhow::bail!("cannot use STVTF_ADMIN_KEY with STVTF_TOKEN_KEY: the site signs people in");
     }
-    Ok(key)
+    Ok(options.admin_key.clone())
 }
 
 /// The rooms' relays the options ask for: here, or in the relay process. They play what a store

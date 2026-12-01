@@ -39,19 +39,19 @@ mod tests;
 fn main() -> Result<()> {
     static STOP: AtomicBool = AtomicBool::new(false);
     let options = Options::parse_from(std::env::args().skip(1)).unwrap_or_else(|e| e.exit());
-    let _told = report::start(if options.relay_daemon.is_some() { "relay" } else { "web" });
+    let _told = report::start(if options.relay_daemon.is_some() { "relay" } else { "web" }, options.region.as_deref());
     watch::stop_on_ctrl_c(&STOP)?;
     keep_log(&options);
     if let Some(served) = relay_process(&options, &STOP) {
         return served;
     }
-    let keys = std::env::var("STVTF_TOKEN_KEY").ok().map(|k| web::token::Keys::from_hex(&k).map(Arc::new)).transpose()?;
-    let admin_key = start::admin_key(keys.is_some())?;
+    let keys = options.token_key.as_deref().map(|k| web::token::Keys::from_hex(k).map(Arc::new)).transpose()?;
+    let admin_key = start::admin_key(&options, keys.is_some())?;
     let console_prompt = keys.is_none() && std::io::IsTerminal::is_terminal(&std::io::stdin());
     let matches = matches(&options, keys.as_ref(), &STOP)?;
     let store = if let Matches::Many(sessions) = &matches { sessions.store.clone() } else { None };
     let relays = start::relays(&options, store.is_some())?;
-    let voice_key = std::env::var("STVTF_VOICE_KEY").ok().filter(|k| !k.is_empty());
+    let voice_key = options.voice_key.clone();
     let voice_who = who_is_who(&options, keys.as_ref(), voice_key.as_deref());
     let app = Arc::new(App {
         matches,
@@ -68,15 +68,15 @@ fn main() -> Result<()> {
         keys: if admin_key.is_some() { Some(Arc::new(web::token::Keys::random())) } else { keys },
         admin_key,
         home: options.home.clone(),
-        proxied: options.behind_proxy || std::env::var("STVTF_BEHIND_PROXY").is_ok_and(|v| v == "1"),
+        proxied: options.behind_proxy,
         streams: Arc::default(),
-        rooms: rooms::registry::Rooms::new(store, relays).with_maps(options.cache.clone()),
+        rooms: rooms::registry::Rooms::new(store, relays).with_maps(options.cache.clone()).with_comms_budget(options.comms_budget),
         voice: voice::VoiceSetup {
             key: voice_key.clone(),
-            links: voice::links::Links::from_env(options.sessions.as_deref()),
-            bot: std::env::var("STVTF_VOICE_BOT").ok().filter(|u| !u.is_empty()),
+            links: voice::links::Links::new(options.sessions.as_deref(), options.discord.clone()),
+            bot: options.voice_bot.clone(),
             mumble_changes: voice::mumble::Changes::default(),
-            mumble_anywhere: std::env::var("STVTF_MUMBLE_ANYWHERE").is_ok_and(|v| v == "1"),
+            mumble_anywhere: options.mumble_anywhere,
             who: voice_who,
         },
     });

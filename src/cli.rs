@@ -21,10 +21,11 @@ const DEFAULT_TV_PORT: u16 = 27020;
     after_help = "\
 Given a server (HOST:TVPORT [tv], or 'connect HOST:PORT; password \"tv\"'), one match at /; without one,
 any server: paste a connect string on the page.
-With STVTF_VOICE_KEY set, a voice bot posts a team's voice to live matches with it (POST /w/<id>/voice).
-With STVTF_TOKEN_KEY (64 hex digits) set, matches start from a site's encrypted /start?t= links, and
+With a voice key, a voice bot posts a team's voice to live matches with it (POST /w/<id>/voice).
+With a token key (64 hex digits), matches start from a site's encrypted /start?t= links, and
 from / for whoever signed in at that site (--home URL).
-With STVTF_ADMIN_KEY set instead, only who enters that key on / starts matches, places cameras and uploads."
+With an admin key instead, only who enters that key on / starts matches, places cameras and uploads.
+Keys are best set in the environment, where other users cannot see them."
 )]
 struct Cli {
     /// The server to watch, as a connect string.
@@ -75,8 +76,8 @@ struct Cli {
     /// Refuse servers at private and internal addresses.
     #[arg(long)]
     public: bool,
-    /// A proxy is in front: visitors' addresses are its `X-Forwarded-For` (or `STVTF_BEHIND_PROXY=1`).
-    #[arg(long)]
+    /// A proxy is in front: visitors' addresses are its `X-Forwarded-For`.
+    #[arg(long, env = "STVTF_BEHIND_PROXY", value_parser = on)]
     behind_proxy: bool,
     /// Leave building the most played maps to their first viewers.
     #[arg(long)]
@@ -99,6 +100,43 @@ struct Cli {
     /// Say how many TF2 clients the relay process on this socket has.
     #[arg(long, value_name = "SOCKET")]
     relay_clients: Option<PathBuf>,
+    /// The key shared with the site matches start from (64 hex digits).
+    #[arg(long, value_name = "HEX", env = "STVTF_TOKEN_KEY", hide_env_values = true)]
+    token_key: Option<String>,
+    /// The organiser's key, where no site signs people in.
+    #[arg(long, value_name = "KEY", env = "STVTF_ADMIN_KEY", hide_env_values = true)]
+    admin_key: Option<String>,
+    /// The voice bot's key.
+    #[arg(long, value_name = "KEY", env = "STVTF_VOICE_KEY", hide_env_values = true)]
+    voice_key: Option<String>,
+    /// Where the voice bot is added to a Discord server.
+    #[arg(long, value_name = "URL", env = "STVTF_VOICE_BOT")]
+    voice_bot: Option<String>,
+    /// Where the voice bot may join any Mumble server, not only public ones.
+    #[arg(long, env = "STVTF_MUMBLE_ANYWHERE", value_parser = on)]
+    mumble_anywhere: bool,
+    /// The stv.tf that keeps who is who and the cameras for all regions (unset on that one).
+    #[arg(long, value_name = "URL", env = "STVTF_VOICE_HOME")]
+    voice_home: Option<String>,
+    /// The sites asked who a Discord user is and for league names, comma-separated (else --home).
+    #[arg(long, value_name = "URL,URL", env = "STVTF_LINK_SITES")]
+    link_sites: Option<String>,
+    /// The Discord application players link their Steam account with (with its secret and
+    /// redirect; without all three, none).
+    #[arg(long, value_name = "ID", env = "STVTF_DISCORD_CLIENT_ID")]
+    discord_client_id: Option<String>,
+    /// That application's secret.
+    #[arg(long, value_name = "SECRET", env = "STVTF_DISCORD_CLIENT_SECRET", hide_env_values = true)]
+    discord_client_secret: Option<String>,
+    /// Where Discord sends players back: our /voice/linked, as the application has it.
+    #[arg(long, value_name = "URL", env = "STVTF_DISCORD_REDIRECT")]
+    discord_redirect: Option<String>,
+    /// The most GB of demos kept with their comms; the oldest go first.
+    #[arg(long, value_name = "GB", env = "STVTF_COMMS_GB", default_value_t = 25, value_parser = comms_gb)]
+    comms_gb: u64,
+    /// This region's name, in logs and Sentry.
+    #[arg(long, value_name = "NAME", env = "STVTF_REGION")]
+    region: Option<String>,
 }
 
 /// The command line's options, or their defaults.
@@ -138,6 +176,22 @@ pub(crate) struct Options {
     pub(crate) relay_daemon: Option<PathBuf>,
     /// Ask the relay process on this socket how many TF2 clients it has, and say.
     pub(crate) relay_clients: Option<PathBuf>,
+    /// The site's key (hex), the organiser's, and the voice bot's.
+    pub(crate) token_key: Option<String>,
+    pub(crate) admin_key: Option<String>,
+    pub(crate) voice_key: Option<String>,
+    /// Where the voice bot is added to a Discord server.
+    pub(crate) voice_bot: Option<String>,
+    pub(crate) mumble_anywhere: bool,
+    /// The stv.tf that keeps who is who and the cameras for all regions.
+    pub(crate) voice_home: Option<String>,
+    /// The sites asked who a Discord user is and for league names: `--link-sites`, else `--home`.
+    pub(crate) link_sites: Vec<String>,
+    /// The Discord application: its id, secret and redirect.
+    pub(crate) discord: Option<(String, String, String)>,
+    /// The most bytes of demos kept with their comms.
+    pub(crate) comms_budget: u64,
+    pub(crate) region: Option<String>,
 }
 
 impl Options {
@@ -169,7 +223,7 @@ impl Options {
             demos: cli.demos,
             sessions: cli.sessions,
             logs: cli.logs,
-            home: cli.home,
+            home: cli.home.clone(),
             public: cli.public,
             behind_proxy: cli.behind_proxy,
             no_warm: cli.no_warm,
@@ -178,8 +232,33 @@ impl Options {
             relay_socket: cli.relay_socket,
             relay_daemon: cli.relay_daemon,
             relay_clients: cli.relay_clients,
+            token_key: set(cli.token_key),
+            admin_key: set(cli.admin_key),
+            voice_key: set(cli.voice_key),
+            voice_bot: set(cli.voice_bot),
+            mumble_anywhere: cli.mumble_anywhere,
+            voice_home: set(cli.voice_home),
+            link_sites: set(cli.link_sites)
+                .or(cli.home.clone())
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(Into::into)
+                .collect(),
+            discord: set(cli.discord_client_id)
+                .zip(set(cli.discord_client_secret))
+                .zip(set(cli.discord_redirect))
+                .map(|((id, secret), redirect)| (id, secret, redirect)),
+            comms_budget: cli.comms_gb << 30,
+            region: set(cli.region),
         })
     }
+}
+
+/// A value, unless empty: a variable set to nothing in the environment is unset.
+fn set(value: Option<String>) -> Option<String> {
+    value.filter(|v| !v.is_empty())
 }
 
 /// A base path like `/live`, without its trailing `/`.
@@ -189,6 +268,17 @@ fn base_path(s: &str) -> Result<String> {
         bail!("cannot serve under a path that does not start with /");
     }
     Ok(path.to_string())
+}
+
+/// A switch: on as `--flag`, or as `1` in the environment; an empty or other value is off.
+#[expect(clippy::unnecessary_wraps, reason = "clap takes a Result")]
+fn on(s: &str) -> Result<bool> {
+    Ok(matches!(s, "true" | "1"))
+}
+
+/// GB of demos with comms: 25 when empty.
+fn comms_gb(s: &str) -> Result<u64> {
+    Ok(if s.is_empty() { 25 } else { s.parse()? })
 }
 
 /// `A-B`: ports A to B.
@@ -297,6 +387,55 @@ mod tests {
             assert!(options(&["--relay-ports", bad, "--relay-host", "h"]).is_err(), "{bad}");
         }
         assert!(options(&["--help"]).is_err_and(|e| e.kind() == clap::error::ErrorKind::DisplayHelp));
+    }
+
+    #[test]
+    fn every_setting_has_its_variable_and_secrets_are_not_shown() {
+        let command = Cli::command();
+        let env = |name: &str| command.get_arguments().find(|a| a.get_env().is_some_and(|e| e == name));
+        let names = [
+            "STVTF_TOKEN_KEY",
+            "STVTF_ADMIN_KEY",
+            "STVTF_VOICE_KEY",
+            "STVTF_VOICE_BOT",
+            "STVTF_MUMBLE_ANYWHERE",
+            "STVTF_VOICE_HOME",
+            "STVTF_LINK_SITES",
+            "STVTF_DISCORD_CLIENT_ID",
+            "STVTF_DISCORD_CLIENT_SECRET",
+            "STVTF_DISCORD_REDIRECT",
+            "STVTF_COMMS_GB",
+            "STVTF_REGION",
+            "STVTF_BEHIND_PROXY",
+        ];
+        for name in names {
+            assert!(env(name).is_some(), "{name}");
+        }
+        for secret in ["STVTF_TOKEN_KEY", "STVTF_ADMIN_KEY", "STVTF_VOICE_KEY", "STVTF_DISCORD_CLIENT_SECRET"] {
+            assert!(env(secret).unwrap().is_hide_env_values_set(), "{secret}");
+        }
+    }
+
+    #[test]
+    fn settings_read_as_their_variables_did() {
+        let defaults = options(&[]).unwrap();
+        assert_eq!((defaults.comms_budget, defaults.mumble_anywhere, defaults.discord.is_none()), (25 << 30, false, true));
+        assert_eq!(defaults.link_sites, Vec::<String>::new());
+        // Empty is unset; a switch is on as `1` (and as given, `true`).
+        let set = options(&["--voice-home=", "--comms-gb=", "--region="]).unwrap();
+        assert_eq!((set.voice_home, set.comms_budget, set.region), (None, 25 << 30, None));
+        assert!(options(&["--mumble-anywhere"]).unwrap().mumble_anywhere);
+        assert_eq!(["1", "true", "", "0", "yes"].map(|v| on(v).unwrap()), [true, true, false, false, false]);
+        assert!(options(&["--comms-gb", "lots"]).is_err());
+        assert_eq!(options(&["--comms-gb", "10"]).unwrap().comms_budget, 10 << 30);
+        // The sites asked are `--link-sites`, else `--home`.
+        assert_eq!(options(&["--home", "https://a/stv"]).unwrap().link_sites, ["https://a/stv"]);
+        let sites = options(&["--home", "https://a/stv", "--link-sites", " https://b/stv, ,https://c/stv"]).unwrap();
+        assert_eq!(sites.link_sites, ["https://b/stv", "https://c/stv"]);
+        // A Discord application needs all three.
+        assert!(options(&["--discord-client-id", "1", "--discord-redirect", "r"]).unwrap().discord.is_none());
+        let discord = options(&["--discord-client-id", "1", "--discord-client-secret", "s", "--discord-redirect", "r"]).unwrap();
+        assert_eq!(discord.discord, Some(("1".into(), "s".into(), "r".into())));
     }
 
     #[test]

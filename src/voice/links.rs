@@ -33,15 +33,10 @@ pub(crate) struct Links {
 }
 
 impl Links {
-    /// Those kept in `dir`, and the Discord application the environment names, if it does.
-    pub(crate) fn from_env(dir: Option<&Path>) -> Self {
-        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
-        let discord = match (var("STVTF_DISCORD_CLIENT_ID"), var("STVTF_DISCORD_CLIENT_SECRET"), var("STVTF_DISCORD_REDIRECT")) {
-            (Some(client_id), Some(secret), Some(redirect)) => {
-                Some(Discord { api: "https://discord.com/api".into(), client_id, secret, redirect })
-            }
-            _ => None,
-        };
+    /// Those kept in `dir`, and the Discord application (`discord`: id, secret, redirect), if any.
+    pub(crate) fn new(dir: Option<&Path>, discord: Option<(String, String, String)>) -> Self {
+        let discord =
+            discord.map(|(client_id, secret, redirect)| Discord { api: "https://discord.com/api".into(), client_id, secret, redirect });
         let file = dir.map(|d| d.join(FILE));
         let known = file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default();
         Self { discord, file, known: Mutex::new(known) }
@@ -103,10 +98,10 @@ mod tests {
     #[test]
     fn links_are_kept_in_a_file_and_read_back() {
         let dir = TempDir::new("voicelinks");
-        let links = Links::from_env(Some(&dir));
+        let links = Links::new(Some(&dir), None);
         assert_eq!(links.steamid("77"), None);
         links.link("77".into(), "[U:1:5]".into());
-        assert_eq!(Links::from_env(Some(&dir)).steamid("77").as_deref(), Some("[U:1:5]"));
+        assert_eq!(Links::new(Some(&dir), None).steamid("77").as_deref(), Some("[U:1:5]"));
     }
 
     #[test]

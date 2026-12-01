@@ -15,6 +15,11 @@ stvtf-web --replay FILE.jsonl [--listen …]
 
 `--name value` or `--name=value`. Unknown or repeated options are errors.
 
+Settings for a deploy (keys, voice, Discord, region) are options too, each with an environment
+variable: `stvtf-web --help` lists them all, like `--token-key` (`STVTF_TOKEN_KEY`). Keys are best
+set in the environment, where other users of the machine cannot see them; `--help` never shows
+their values. A variable set to nothing is unset, and a switch is on when set to `1`.
+
 ## Matches
 
 Without a server, open `/` and paste a SourceTV connect string (or paste it in the terminal).

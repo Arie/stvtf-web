@@ -30,15 +30,11 @@ const QUIET: Duration = Duration::from_secs(5);
 /// A live match's `.dem` file not written for this long is past what its recording keeps.
 const LIVE_DEMO_KEPT: Duration = Duration::from_hours(3);
 /// Demos kept with their comms, to download, to watch, and for their teams to say whose voice
-/// is whose: for 30 days, and at most 25 GB of them unless `STVTF_COMMS_GB` says otherwise (the
+/// is whose: for 30 days, and at most 25 GB of them unless `--comms-gb` says otherwise (the
 /// oldest go first).
 pub(crate) const COMMS_DEMOS_KEPT: Duration = Duration::from_hours(30 * 24);
 const COMMS_DEMOS_BUDGET: u64 = 25 << 30;
 
-/// The most there is kept of demos with comms: `STVTF_COMMS_GB` where a region's disk is small.
-fn comms_demos_budget() -> u64 {
-    std::env::var("STVTF_COMMS_GB").ok().and_then(|gb| gb.parse::<u64>().ok()).map_or(COMMS_DEMOS_BUDGET, |gb| gb << 30)
-}
 /// demos.tf demos kept for the next to play them (the file, and what it decodes to): for a
 /// month since last played, and at most 5 GB of them (the longest unplayed go first).
 const DEMOS_KEPT: Duration = Duration::from_hours(30 * 24);
@@ -61,6 +57,8 @@ pub(crate) struct Rooms {
     unrelayed: Mutex<HashSet<String>>,
     /// This process's mark in the room files it saves: a room is saved by one process at a time.
     mark: String,
+    /// The most bytes of demos with comms kept (`--comms-gb`); else `COMMS_DEMOS_BUDGET`.
+    comms_budget: Option<u64>,
 }
 
 /// A room open here, and what goes with it.
@@ -153,6 +151,12 @@ impl Rooms {
     /// Their relays draw strokes on the floors of the maps kept in `cache`.
     pub(crate) fn with_maps(mut self, cache: PathBuf) -> Rooms {
         self.maps = Some(cache);
+        self
+    }
+
+    /// The most bytes of demos with comms kept, where a region's disk is small.
+    pub(crate) fn with_comms_budget(mut self, bytes: u64) -> Rooms {
+        self.comms_budget = Some(bytes);
         self
     }
 
@@ -507,7 +511,7 @@ impl Rooms {
         });
         live_demos::sweep_live(&store.dir, live, LIVE_DEMO_KEPT);
         sweep_demos(&store.dir, DEMOS_KEPT, DEMOS_BUDGET, STALE);
-        live_demos::sweep_kept(&store.dir, COMMS_DEMOS_KEPT, comms_demos_budget());
+        live_demos::sweep_kept(&store.dir, COMMS_DEMOS_KEPT, self.comms_budget.unwrap_or(COMMS_DEMOS_BUDGET));
     }
 }
 

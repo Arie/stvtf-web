@@ -1,4 +1,4 @@
-//! What goes wrong, told to Sentry too (`SENTRY_DSN`; without it nothing is sent): a panic of any
+//! What goes wrong, told to Sentry too (`SENTRY_DSN`, read by Sentry itself; without it nothing is sent): a panic of any
 //! thread, a line said with `fault!`, and what a viewer's page reports of itself (with the viewer's
 //! address, and the Steam id of one signed in).
 
@@ -24,10 +24,10 @@ static PAGES: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
 /// system, its process).
 static PAGE_HUB: OnceLock<sentry::Hub> = OnceLock::new();
 
-/// Starts telling Sentry, as `process` ("web" or "relay") of `STVTF_REGION`. Keep the guard until
-/// the process ends: when dropped, it sends what is left.
-pub(crate) fn start(process: &'static str) -> sentry::ClientInitGuard {
-    let region = std::env::var("STVTF_REGION").ok().filter(|r| !r.is_empty());
+/// Starts telling Sentry, as `process` ("web" or "relay") of `region`. Keep the guard until the
+/// process ends: when dropped, it sends what is left.
+pub(crate) fn start(process: &'static str, region: Option<&str>) -> sentry::ClientInitGuard {
+    let region = region.map(str::to_string);
     let mut options = options();
     options.server_name = region.clone().map(Into::into);
     let guard = sentry::init(options);
