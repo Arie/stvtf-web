@@ -2,6 +2,7 @@ mod admin_key;
 mod comms;
 mod files;
 mod harness;
+mod limits;
 mod match_pages;
 mod room_pages;
 mod streams;

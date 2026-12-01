@@ -69,6 +69,7 @@ pub(super) fn keep_house(app: Arc<App>, stop: &'static AtomicBool) -> std::threa
             // Old files of rooms, demos and live matches.
             if round % SWEEP_ROUNDS == 0 {
                 app.rooms.sweep(&live_ids(&app.matches));
+                app.throttle.forget_idle();
             }
             std::thread::sleep(HOUSEKEEPING);
         }

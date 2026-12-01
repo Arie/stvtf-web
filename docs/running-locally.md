@@ -160,6 +160,10 @@ Teams' voice from a Mumble server at the LAN can be put on their match. Discord 
 - One person (at a LAN: one address) can have 4 matches and 2 rooms going. Whoever entered the
   organiser's key, and the machine the site runs on, have no such limit.
 - The site watches 20 matches at once; `--max-matches` changes that.
+- How often one address may open matches, rooms and playbacks, upload, and change a room is
+  limited, enough for 16 people behind it. A NAT or proxy in front makes everyone one address:
+  raise it with `--people-per-address 100` (or `STVTF_PEOPLE_PER_ADDRESS=100`), or turn the limits
+  off with `0`. Past the limit the page is answered *Slow down*.
 - A page can run up to 60 seconds behind, to line up with a stream: put the seconds at the end
   of its address, like `/w/<id>/overlay/45`.
 

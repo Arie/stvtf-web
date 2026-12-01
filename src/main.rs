@@ -70,6 +70,7 @@ fn main() -> Result<()> {
         home: options.home.clone(),
         proxied: options.behind_proxy,
         streams: Arc::default(),
+        throttle: web::throttle::Throttle::new(options.people_per_address),
         rooms: rooms::registry::Rooms::new(store, relays).with_maps(options.cache.clone()).with_comms_budget(options.comms_budget),
         voice: voice::VoiceSetup {
             key: voice_key.clone(),

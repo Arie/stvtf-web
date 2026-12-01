@@ -48,6 +48,11 @@ By Steam id (start link or signed in), else by address (IPv6 by /64): at most 4 
 and 3 private playbacks. One more ends their oldest unwatched for 3 minutes (any private playback),
 or is refused. Streamers, admins and this machine have no limit.
 
+How often an address may open matches, rooms and playbacks (20 a minute, 10 at once), upload
+(60 a minute, 30 at once) and post to a room (20 a second, 100 at once) is limited too, each
+times `--people-per-address` (16; `0` turns the limits off). Over it, the answer is `429 Slow
+down`. This machine has no limit.
+
 The address is whoever connected. Behind a proxy that is the proxy, so pass `--behind-proxy`
 (or set `STVTF_BEHIND_PROXY=1`): the address is then taken from the proxy's `X-Forwarded-For`.
 Only do so when nobody can reach the server except through the proxy.

@@ -6,7 +6,7 @@ use anyhow::{Result, anyhow};
 use axum::extract::{ConnectInfo, FromRequestParts, Query};
 use axum::http::header::{self, HeaderName};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
@@ -16,7 +16,7 @@ use super::client::client_of;
 use super::limits::{GUEST_COOKIE, USER_COOKIE};
 use super::visitor::Who;
 use super::{Answered, Early, Shared};
-use crate::app::Matches;
+use crate::app::{App, Matches};
 use crate::matches::sessions::{self, Sessions};
 use crate::rooms::people::steam_key;
 
@@ -57,17 +57,23 @@ pub(super) fn forwarded(value: &str) -> Vec<IpAddr> {
     value.split(',').filter(|a| !a.trim().is_empty()).map(|a| a.trim().parse()).collect::<Result<_, _>>().unwrap_or_default()
 }
 
+/// Who is asking (see [`client_of`]): none without the connection's address.
+pub(super) fn client(app: &App, headers: &HeaderMap, extensions: &Extensions) -> Option<IpAddr> {
+    let peer = extensions.get::<ConnectInfo<SocketAddr>>()?.0.ip();
+    Some(client_of(app.proxied, &forwarded(&all(headers, HeaderName::from_static("x-forwarded-for"))), peer))
+}
+
 impl FromRequestParts<Shared> for Visit {
     type Rejection = StatusCode;
 
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, StatusCode> {
-        let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?.0.ip();
+        let client = client(app, &parts.headers, &parts.extensions).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
         let who = Who::from_request_parts(parts, app).await?;
         let accepts = all(&parts.headers, header::ACCEPT_ENCODING);
         Ok(Visit {
             app: app.clone(),
             who,
-            client: client_of(app.proxied, &forwarded(&all(&parts.headers, HeaderName::from_static("x-forwarded-for"))), peer),
+            client,
             path: parts.uri.path().to_string(),
             bearer: one(&parts.headers, header::AUTHORIZATION).and_then(|a| a.trim().strip_prefix("Bearer ")).map(|t| t.trim().to_string()),
             gzip: accepts.split(',').any(|e| e.split(';').next().is_some_and(|e| e.trim().eq_ignore_ascii_case("gzip"))),

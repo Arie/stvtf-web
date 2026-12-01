@@ -58,6 +58,8 @@ pub(super) struct App {
     pub(super) cameras: super::cameras::Cameras,
     /// Open event streams by client address.
     pub(super) streams: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    /// Rate limits per client address (`--people-per-address`).
+    pub(super) throttle: super::web::throttle::Throttle,
     pub(super) rooms: super::rooms::registry::Rooms,
     /// Team voice comms.
     pub(super) voice: super::voice::VoiceSetup,

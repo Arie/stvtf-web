@@ -19,6 +19,7 @@ mod pages;
 mod rooms;
 mod routes;
 mod start;
+pub(crate) mod throttle;
 mod unpack;
 mod upload;
 mod visitor;

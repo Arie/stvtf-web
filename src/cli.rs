@@ -137,6 +137,10 @@ struct Cli {
     /// This region's name, in logs and Sentry.
     #[arg(long, value_name = "NAME", env = "STVTF_REGION")]
     region: Option<String>,
+    /// How many people one address may be, for the rate limits on opening matches, uploads and
+    /// rooms: more at a LAN behind one address. 0: no limits.
+    #[arg(long, value_name = "N", env = "STVTF_PEOPLE_PER_ADDRESS", default_value_t = 16)]
+    people_per_address: u32,
 }
 
 /// The command line's options, or their defaults.
@@ -192,6 +196,8 @@ pub(crate) struct Options {
     /// The most bytes of demos kept with their comms.
     pub(crate) comms_budget: u64,
     pub(crate) region: Option<String>,
+    /// How many people one address may be, for the rate limits; 0 for none.
+    pub(crate) people_per_address: u32,
 }
 
 impl Options {
@@ -252,6 +258,7 @@ impl Options {
                 .map(|((id, secret), redirect)| (id, secret, redirect)),
             comms_budget: cli.comms_gb << 30,
             region: set(cli.region),
+            people_per_address: cli.people_per_address,
         })
     }
 }

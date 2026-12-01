@@ -147,6 +147,7 @@ pub(crate) fn app(matches: Matches) -> TestApp {
         leagues: leagues::Leagues::default(),
         cameras: cameras::Cameras::default(),
         streams: Arc::default(),
+        throttle: web::throttle::Throttle::default(),
         rooms: rooms::registry::Rooms::default(),
         voice: voice::VoiceSetup::default(),
     }))

@@ -20,11 +20,19 @@ use super::answer::{query_of, unix_now};
 use super::asked::{Back, Stream, Visit, answer};
 use super::limits::{MAX_PATH, MAX_REQUEST, USER_COOKIE};
 use super::start::{landing, watch};
+use super::throttle::{self, Kind};
 use super::visitor::{origin, return_to, set_cookie};
 use super::{Answered, Shared, assets, cameras, events, matches, pages, rooms, token, upload, voice};
 use crate::app::{App, Matches};
 
 type Routes = Router<Shared>;
+
+/// The layer that holds a route to the rate limit of its kind (see `throttle`).
+macro_rules! limit {
+    ($app:expr, $kind:ident) => {
+        axum::middleware::from_fn_with_state(($app.clone(), Kind::$kind), throttle::limited)
+    };
+}
 
 /// The voice routes of a match or a room, under `at`.
 fn voiced(router: Routes, at: &str) -> Routes {
@@ -39,7 +47,7 @@ fn voiced(router: Routes, at: &str) -> Routes {
 }
 
 /// A match's routes under `at` (its id); `next` and `after` name the segments after it.
-fn of_match(router: Routes, at: &str, [next, after]: [&str; 2]) -> Routes {
+fn of_match(router: Routes, app: &Shared, at: &str, [next, after]: [&str; 2]) -> Routes {
     voiced(router, at)
         .route(&format!("{at}/"), get(matches::show))
         .route(&format!("{at}/{next}"), get(matches::show))
@@ -47,26 +55,17 @@ fn of_match(router: Routes, at: &str, [next, after]: [&str; 2]) -> Routes {
         .route(&format!("{at}/overlay/{after}"), get(matches::show))
         .route(&format!("{at}/demos"), get(matches::demos))
         .route(&format!("{at}/demos/{after}"), get(matches::demo))
-        .route(&format!("{at}/watch/{after}"), get(matches::watch))
-        .route(&format!("{at}/room"), get(matches::room).post(matches::room_opened))
+        .route(&format!("{at}/watch/{after}"), get(matches::watch).layer(limit!(app, Open)))
+        .route(&format!("{at}/room"), post(matches::room_opened).layer(limit!(app, Open)).get(matches::room))
         .route(&format!("{at}/timeline"), get(matches::timeline))
         .route(&format!("{at}/marks"), get(matches::timeline))
-        .route(&format!("{at}/rewind"), post(matches::rewound))
+        .route(&format!("{at}/rewind"), post(matches::rewound).layer(limit!(app, Open)))
         .route(&format!("{at}/events"), get(matches::events))
 }
 
 /// A room's routes: its pages, what it shows, and what is posted to it.
-fn of_room(router: Routes) -> Routes {
-    voiced(router, "/r/{id}")
-        .route("/r/{id}", get(rooms::show))
-        .route("/r/{id}/", get(rooms::show))
-        .route("/r/{id}/{delay}", get(rooms::show))
-        .route("/r/{id}/overlay", get(rooms::show))
-        .route("/r/{id}/overlay/{delay}", get(rooms::show))
-        .route("/r/{id}/events", get(rooms::events))
-        .route("/r/{id}/me", get(rooms::mine))
-        .route("/r/{id}/demos", get(rooms::demos))
-        .route("/r/{id}/marks", get(rooms::marks))
+fn of_room(router: Routes, app: &Shared) -> Routes {
+    let posted = Router::new()
         .route("/r/{id}/claim", post(rooms::claim))
         .route("/r/{id}/clear", post(rooms::clear))
         .route("/r/{id}/name", post(rooms::name))
@@ -83,13 +82,25 @@ fn of_room(router: Routes) -> Routes {
         .route("/r/{id}/control", post(rooms::control))
         .route("/r/{id}/map", post(rooms::map))
         .route("/r/{id}/admin", post(rooms::admin))
+        .route_layer(limit!(app, Room));
+    voiced(router, "/r/{id}")
+        .merge(posted)
+        .route("/r/{id}", get(rooms::show))
+        .route("/r/{id}/", get(rooms::show))
+        .route("/r/{id}/{delay}", get(rooms::show))
+        .route("/r/{id}/overlay", get(rooms::show))
+        .route("/r/{id}/overlay/{delay}", get(rooms::show))
+        .route("/r/{id}/events", get(rooms::events))
+        .route("/r/{id}/me", get(rooms::mine))
+        .route("/r/{id}/demos", get(rooms::demos))
+        .route("/r/{id}/marks", get(rooms::marks))
 }
 
 /// The app's routes, in two parts: the second holds the front page, its form and the pages about
 /// the bots, which the server lets no other site frame. The rest may be framed (a match or a
 /// room embeds): framed by another site a page gets no cookies (`SameSite=Lax`), so acts for
 /// nobody.
-pub(super) fn routes(app: &App) -> (Routes, Routes) {
+pub(super) fn routes(app: &Shared) -> (Routes, Routes) {
     // Backpack pictures are files on disk; other static files are embedded.
     let day = SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("max-age=86400"));
     let all = Router::new()
@@ -113,20 +124,23 @@ pub(super) fn routes(app: &App) -> (Routes, Routes) {
     // A body is at most `MAX_REQUEST`, enough for a form or JSON; an upload's part may be bigger.
     let little = RequestBodyLimitLayer::new(MAX_REQUEST as usize);
     let big = (DefaultBodyLimit::max(upload::MAX_PART), RequestBodyLimitLayer::new(upload::MAX_PART));
-    let part = Router::new().route("/upload/{id}", put(upload::part).layer(big));
+    let part = Router::new().route("/upload/{id}", put(upload::part).layer(big).layer(limit!(app, Upload)));
     // A camera's path lists every step of it, so it may be up to `MAX_PATH`.
     let long = (DefaultBodyLimit::max(MAX_PATH), RequestBodyLimitLayer::new(MAX_PATH));
     let part = part
-        .route("/r/{id}/camera", post(rooms::camera).layer(long))
-        .route("/r/{id}/cameras", post(rooms::cameras).layer(long))
+        .route("/r/{id}/camera", post(rooms::camera).layer(long).layer(limit!(app, Room)))
+        .route("/r/{id}/cameras", post(rooms::cameras).layer(long).layer(limit!(app, Room)))
         .route("/cameras/{map}", post(cameras::change).layer(long));
-    let acting =
-        Router::new().route("/", get(front)).route("/watch", post(watched)).route("/mumble", get(mumble)).route("/discord", get(discord));
+    let acting = Router::new()
+        .route("/", get(front))
+        .route("/watch", post(watched).layer(limit!(app, Open)))
+        .route("/mumble", get(mumble))
+        .route("/discord", get(discord));
     let all = all
         .route("/matches", get(matches::list))
         .route("/mumble.json", get(mumble_json))
-        .route("/upload", get(upload::form).post(upload::begun))
-        .route("/upload/{id}", post(upload::finished))
+        .route("/upload", post(upload::begun).layer(limit!(app, Upload)).get(upload::form))
+        .route("/upload/{id}", post(upload::finished).layer(limit!(app, Upload)))
         .route("/signin", get(signin))
         .route("/signed_in", get(signed_in))
         .route("/signout", post(signout))
@@ -137,11 +151,11 @@ pub(super) fn routes(app: &App) -> (Routes, Routes) {
         .route("/voice/mumble", get(voice::mumble_jobs))
         .route("/voice/known", get(voice::known).post(voice::told))
         .route("/cameras", get(cameras::all))
-        .route("/start", any(started))
+        .route("/start", any(started).layer(limit!(app, Open)))
         .route("/fault", post(fault));
     // Ids are one or two segments: routes cover both, `MatchAt` reads the id.
-    let all = of_match(of_room(all).route("/w/{a}", get(matches::show)), "/w/{a}", ["{b}", "{c}"]);
-    (of_match(all, "/w/{a}/{b}", ["{c}", "{d}"]).layer(little).merge(part), acting.layer(little))
+    let all = of_match(of_room(all, app).route("/w/{a}", get(matches::show)), app, "/w/{a}", ["{b}", "{c}"]);
+    (of_match(all, app, "/w/{a}/{b}", ["{c}", "{d}"]).layer(little).merge(part), acting.layer(little))
 }
 
 async fn up() -> &'static str {
