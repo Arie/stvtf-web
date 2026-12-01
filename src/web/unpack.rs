@@ -1,28 +1,19 @@
 //! An uploaded demo that came packed: gzip, or a zip with one demo in it. What comes out is cut
 //! off at the most a demo may be, names are never paths, and nothing is unpacked twice.
 
+use std::cell::Cell;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use zip::{CompressionMethod, ZipArchive};
 
 /// The most files a zip may list.
 const MAX_ENTRIES: usize = 64;
-/// A zip's end record without its comment, and the longest comment.
-const END_LEN: usize = 22;
-const MAX_COMMENT: usize = 0xffff;
-/// A central directory entry, and a local header, without their names.
-const ENTRY_LEN: usize = 46;
-const LOCAL_LEN: usize = 30;
-
-fn u16_at(b: &[u8], at: usize) -> usize {
-    usize::from(u16::from_le_bytes([b[at], b[at + 1]]))
-}
-
-fn u32_at(b: &[u8], at: usize) -> u64 {
-    u64::from(u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]))
-}
+/// The most bytes read of a zip to find what it lists: a few files' worth, so a zip that lists
+/// millions is not all taken in.
+const MAX_LISTING: u64 = 1 << 20;
 
 /// Unpacks `part` in place, to at most `max` bytes. Returns whether it was packed.
 pub(super) fn unpack(part: &Path, max: u64) -> Result<bool> {
@@ -30,13 +21,15 @@ pub(super) fn unpack(part: &Path, max: u64) -> Result<bool> {
     let mut magic = [0u8; 4];
     file.read_exact(&mut magic).context("Not a demo")?;
     file.rewind()?;
-    let packed: Box<dyn Read> = match magic {
-        [0x1f, 0x8b, ..] => Box::new(flate2::read::GzDecoder::new(file)),
-        [b'P', b'K', 3, 4] => demo_in_zip(file, max)?,
+    let gzip = match magic {
+        [0x1f, 0x8b, ..] => true,
+        [b'P', b'K', 3, 4] => false,
         _ => return Ok(false),
     };
     let out = part.with_extension("unpacked");
-    let copied = File::create(&out).map_err(Into::into).and_then(|mut to| copy_at_most(packed, &mut to, max));
+    let copied = File::create(&out).map_err(Into::into).and_then(|mut to| {
+        if gzip { copy_at_most(flate2::read::GzDecoder::new(file), &mut to, max) } else { copy_demo_in_zip(file, &mut to, max) }
+    });
     if let Err(e) = copied.and_then(|()| Ok(std::fs::rename(&out, part)?)) {
         let _ = std::fs::remove_file(&out);
         return Err(e);
@@ -53,86 +46,65 @@ fn copy_at_most(from: impl Read, to: &mut File, max: u64) -> Result<()> {
     Ok(())
 }
 
-/// The one demo in the zip `file`, as it unpacks. Refused: none or several, encrypted, another
-/// method, over `max`, too many files, zip64.
-fn demo_in_zip(mut file: File, max: u64) -> Result<Box<dyn Read>> {
-    let len = file.metadata()?.len();
-    let (entries, dir) = central_dir(&mut file, len)?;
-    let demo = the_demo(&dir, entries)?;
-    if demo.flags & 1 != 0 {
-        bail!("It is encrypted");
-    }
-    if demo.packed == 0xffff_ffff || demo.unpacked == 0xffff_ffff || demo.unpacked > max {
-        bail!("Over {} MB unpacked", max >> 20);
-    }
-    let mut local = [0u8; LOCAL_LEN];
-    file.seek(SeekFrom::Start(demo.local_at))?;
-    file.read_exact(&mut local).ok().filter(|()| local.starts_with(b"PK\x03\x04")).context("Not a zip")?;
-    let data_at = demo.local_at + (LOCAL_LEN + u16_at(&local, 26) + u16_at(&local, 28)) as u64;
-    if data_at.checked_add(demo.packed).is_none_or(|to| to > len) {
-        bail!("Not a zip");
-    }
-    file.seek(SeekFrom::Start(data_at))?;
-    let data = file.take(demo.packed);
-    match demo.method {
-        0 => Ok(Box::new(data)),
-        8 => Ok(Box::new(flate2::read::DeflateDecoder::new(data))),
-        _ => bail!("Packed in a way not taken: zip it the usual way"),
-    }
-}
-
-/// How many files the zip `file` (of `len` bytes) lists, and its central directory, which lists
-/// them.
-fn central_dir(file: &mut File, len: u64) -> Result<(usize, Vec<u8>)> {
-    let tail_len = len.min((END_LEN + MAX_COMMENT) as u64);
-    let mut tail = vec![0u8; tail_len as usize];
-    file.seek(SeekFrom::Start(len - tail_len))?;
-    file.read_exact(&mut tail)?;
-    let end = tail.windows(4).rposition(|w| w == [b'P', b'K', 5, 6]).filter(|at| at + END_LEN <= tail.len()).context("Not a zip")?;
-    let end = &tail[end..];
-    let (entries, dir_len, dir_at) = (u16_at(end, 10), u32_at(end, 12), u32_at(end, 16));
-    if entries > MAX_ENTRIES || dir_at.checked_add(dir_len).is_none_or(|to| to > len) || dir_len > (1 << 20) {
+/// Copies the one demo in the zip `file` to `to`, as it unpacks. Refused: none or several,
+/// encrypted, another method than stored or deflated, over `max`, too many files.
+fn copy_demo_in_zip(file: File, to: &mut File, max: u64) -> Result<()> {
+    let left = Cell::new(MAX_LISTING);
+    let mut zip = match ZipArchive::new(Metered { file, left: &left }) {
+        Ok(zip) => zip,
+        Err(_) if left.get() == 0 => bail!("Too many files in it"),
+        Err(_) => bail!("Not a zip"),
+    };
+    if zip.len() > MAX_ENTRIES {
         bail!("Too many files in it");
     }
-    let mut dir = vec![0u8; dir_len as usize];
-    file.seek(SeekFrom::Start(dir_at))?;
-    file.read_exact(&mut dir)?;
-    Ok((entries, dir))
-}
-
-/// A file in a zip, as its central directory lists it.
-struct Entry {
-    flags: usize,
-    method: usize,
-    packed: u64,
-    unpacked: u64,
-    /// Where its local header is.
-    local_at: u64,
-}
-
-/// The one demo among the `entries` that `dir` lists.
-fn the_demo(dir: &[u8], entries: usize) -> Result<Entry> {
-    let mut demo = None;
-    let mut at = 0;
-    for _ in 0..entries {
-        let e = dir.get(at..at + ENTRY_LEN).filter(|e| e.starts_with(b"PK\x01\x02")).context("Not a zip")?;
-        let (name_len, more) = (u16_at(e, 28), u16_at(e, 30) + u16_at(e, 32));
-        let name = dir.get(at + ENTRY_LEN..at + ENTRY_LEN + name_len).context("Not a zip")?;
-        if name.to_ascii_lowercase().ends_with(b".dem") {
-            if demo.is_some() {
-                bail!("More than one demo in it");
-            }
-            demo = Some(Entry {
-                flags: u16_at(e, 8),
-                method: u16_at(e, 10),
-                packed: u32_at(e, 20),
-                unpacked: u32_at(e, 24),
-                local_at: u32_at(e, 42),
-            });
-        }
-        at += ENTRY_LEN + name_len + more;
+    if zip.has_duplicate_names() {
+        bail!("Not a zip");
     }
-    demo.context("No demo in it")
+    let demos: Vec<usize> =
+        zip.file_names_raw().enumerate().filter(|(_, name)| name.to_ascii_lowercase().ends_with(b".dem")).map(|(at, _)| at).collect();
+    let demo = match demos[..] {
+        [] => bail!("No demo in it"),
+        [demo] => demo,
+        _ => bail!("More than one demo in it"),
+    };
+    let entry = zip.by_index_data(demo)?;
+    if entry.encrypted() {
+        bail!("It is encrypted");
+    }
+    if !matches!(entry.compression(), CompressionMethod::Stored | CompressionMethod::Deflated) {
+        bail!("Packed in a way not taken: zip it the usual way");
+    }
+    if entry.size() > max {
+        bail!("Over {} MB unpacked", max >> 20);
+    }
+    left.set(u64::MAX);
+    let unpacking = zip.by_index(demo).ok().context("Not a zip")?;
+    copy_at_most(unpacking, to, max)
+}
+
+/// A file that fails a read once `left` bytes were read.
+struct Metered<'a> {
+    file: File,
+    left: &'a Cell<u64>,
+}
+
+impl Read for Metered<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let most = usize::try_from(self.left.get()).unwrap_or(usize::MAX).min(buf.len());
+        if most == 0 && !buf.is_empty() {
+            return Err(std::io::Error::other("read too much of it"));
+        }
+        let read = self.file.read(&mut buf[..most])?;
+        self.left.set(self.left.get() - read as u64);
+        Ok(read)
+    }
+}
+
+impl Seek for Metered<'_> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.file.seek(to)
+    }
 }
 
 #[cfg(test)]
@@ -154,8 +126,10 @@ pub(super) mod tests {
                 plain.to_vec()
             };
             let at = out.len() as u32;
-            let sizes = [(data.len() as u32).to_le_bytes(), (plain.len() as u32).to_le_bytes()].concat();
-            let common = [&[20, 0, 0, 0][..], &method.to_le_bytes(), &[0; 8], &sizes, &(name.len() as u16).to_le_bytes(), &[0, 0]].concat();
+            let mut crc = flate2::Crc::new();
+            crc.update(plain);
+            let sizes = [crc.sum().to_le_bytes(), (data.len() as u32).to_le_bytes(), (plain.len() as u32).to_le_bytes()].concat();
+            let common = [&[20, 0, 0, 0][..], &method.to_le_bytes(), &[0; 4], &sizes, &(name.len() as u16).to_le_bytes(), &[0, 0]].concat();
             out.extend([b"PK\x03\x04", &common[..], name.as_bytes(), &data].concat());
             dir.extend([b"PK\x01\x02\x14\x00", &common[..], &[0; 10], &at.to_le_bytes(), name.as_bytes()].concat());
         }
@@ -201,7 +175,7 @@ pub(super) mod tests {
         assert_eq!(why(&bomb, 50_000), "Over 0 MB unpacked");
         let says = bomb.windows(4).rposition(|w| w == 100_000u32.to_le_bytes()).unwrap();
         bomb[says..says + 4].copy_from_slice(&10u32.to_le_bytes());
-        assert_eq!(why(&bomb, 50_000), "Over 0 MB unpacked", "it lies about its size");
+        assert_eq!(why(&bomb, 50_000), "Could not unpack it", "it lies about its size");
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         gz.write_all(&big).unwrap();
         assert_eq!(why(&gz.finish().unwrap(), 50_000), "Over 0 MB unpacked");
@@ -218,5 +192,42 @@ pub(super) mod tests {
         let flag = encrypted.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap() + 8;
         encrypted[flag] |= 1;
         assert_eq!(why(&encrypted, 1 << 20), "It is encrypted");
+    }
+
+    /// `zip` with the 4 bytes after the `nth` `signature` (from the end) at `at` set to `value`.
+    fn with_u32(mut zip: Vec<u8>, signature: &[u8], at: usize, value: u32) -> Vec<u8> {
+        let found = zip.windows(4).rposition(|w| w == signature).unwrap() + at;
+        zip[found..found + 4].copy_from_slice(&value.to_le_bytes());
+        zip
+    }
+
+    #[test]
+    fn a_hostile_zip_is_refused() {
+        let dir = TempDir::new("unpack-hostile");
+        let why = |packed: &[u8]| unpacked(&dir, packed, 1 << 20).map_or_else(|e| e.to_string(), |d| format!("{} bytes unpacked", d.len()));
+        let demo = zip_of(&[("a.dem", &[7; 5000], 8)]);
+        // Sizes: over the most, smaller than it is, past the end, a bad checksum.
+        assert_eq!(why(&with_u32(demo.clone(), b"PK\x01\x02", 24, 2 << 20)), "Over 1 MB unpacked");
+        assert_eq!(why(&with_u32(demo.clone(), b"PK\x01\x02", 24, 4999)), "Could not unpack it");
+        let stored = zip_of(&[("a.dem", &[7; 5000], 0)]);
+        assert_eq!(why(&with_u32(stored, b"PK\x01\x02", 20, 0x7fff_0000)), "Could not unpack it");
+        assert_eq!(why(&with_u32(demo.clone(), b"PK\x01\x02", 16, 1)), "Could not unpack it");
+        // Where its files are listed, past the end; more files than it lists.
+        assert_eq!(why(&with_u32(demo.clone(), b"PK\x05\x06", 16, 0x7fff_0000)), "Not a zip");
+        assert_eq!(why(&with_u32(demo.clone(), b"PK\x05\x06", 8, 0xffff_ffff)), "Not a zip");
+        // A listing too long to take in, though of few files; one name twice.
+        let long: Vec<String> = (0..20).map(|n| format!("{n}{}.txt", "x".repeat(60_000))).collect();
+        let long: Vec<(&str, &[u8], u16)> = long.iter().map(|n| (n.as_str(), &b"x"[..], 0)).collect();
+        assert_eq!(why(&zip_of(&long)), "Too many files in it");
+        assert_eq!(why(&zip_of(&[("a.dem", b"x", 0), ("a.dem", b"y", 0)])), "Not a zip");
+        // Bzip2, LZMA, Zstandard, AES: methods not taken, whatever the data.
+        for method in [12, 14, 93, 99] {
+            assert_eq!(why(&zip_of(&[("a.dem", b"x", method)])), "Packed in a way not taken: zip it the usual way", "{method}");
+        }
+        // Cut short, and big: not a zip.
+        let big = zip_of(&[("a.dem", &(0..3_000_000u32).map(|n| (n * 7 % 251) as u8).collect::<Vec<_>>(), 0)]);
+        assert_eq!(why(&big[..big.len() - 30]), "Not a zip");
+        // A name that is a path is only a name: what comes out is the upload itself.
+        assert_eq!(unpacked(&dir, &zip_of(&[("../../a.dem", b"HL2DEMO", 0)]), 1 << 20).unwrap(), b"HL2DEMO");
     }
 }
