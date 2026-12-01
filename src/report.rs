@@ -17,7 +17,8 @@ const PAGE_REPORTS: usize = 30;
 const PAGE_TEXT: usize = 2000;
 const PAGE_FRAMES: usize = 50;
 
-static TOLD: LazyLock<Mutex<HashMap<&'static str, Instant>>> = LazyLock::new(Mutex::default);
+/// When each kind of fault was last told, of those told in the last `ONCE_IN`.
+static TOLD: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
 static PAGES: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
 /// Where pages' reports go: a hub of their own, without what the server says of itself (its
 /// system, its process).
@@ -82,13 +83,24 @@ pub(crate) fn fault(kind: &'static str, text: &str) {
     }
 }
 
-fn due(kind: &'static str, now: Instant) -> bool {
+fn due(kind: &str, now: Instant) -> bool {
     let mut told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
     let due = told.get(kind).is_none_or(|at| now.duration_since(*at) >= ONCE_IN);
     if due {
-        told.insert(kind, now);
+        told.retain(|_, at| now.saturating_duration_since(*at) < ONCE_IN);
+        told.insert(kind.to_string(), now);
     }
     due
+}
+
+/// Logs an error that failed a request, with its causes, and tells Sentry of it with them. The
+/// same error is told once in `ONCE_IN`.
+pub(crate) fn failed(e: &anyhow::Error) {
+    let text = format!("{e:#}");
+    tracing::error!("{text}");
+    if due(&text, Instant::now()) {
+        sentry::capture_event(sentry::event_from_error(AsRef::<dyn std::error::Error>::as_ref(e)));
+    }
 }
 
 /// Logs a formatted line as an error, and tells Sentry of it.

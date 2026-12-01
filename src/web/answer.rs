@@ -30,15 +30,17 @@ impl From<Response> for Early {
     }
 }
 
+/// A fault: logged and told to Sentry, and answered with a bare `500`.
 impl From<anyhow::Error> for Early {
-    fn from(_: anyhow::Error) -> Self {
+    fn from(e: anyhow::Error) -> Self {
+        crate::report::failed(&e);
         StatusCode::INTERNAL_SERVER_ERROR.into_response().into()
     }
 }
 
 impl From<std::io::Error> for Early {
-    fn from(_: std::io::Error) -> Self {
-        StatusCode::INTERNAL_SERVER_ERROR.into_response().into()
+    fn from(e: std::io::Error) -> Self {
+        anyhow::Error::from(e).into()
     }
 }
 
@@ -63,4 +65,22 @@ pub(super) fn done(done: Result<()>) -> Response {
 
 pub(super) fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::Context;
+
+    use super::*;
+
+    #[test]
+    fn a_fault_is_told_with_its_causes_and_answered_bare() {
+        let failed = || -> Result<()> { Err(std::io::Error::other("disk full")).context("cannot keep a test's match") };
+        let mut answer = None;
+        let events = sentry::test::with_captured_events(|| answer = Some(Early::from(failed().unwrap_err()).into_response()));
+        let answer = answer.unwrap();
+        assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let told: Vec<_> = events[0].exception.iter().filter_map(|e| e.value.as_deref()).collect();
+        assert_eq!(told, ["disk full", "cannot keep a test's match"]);
+    }
 }

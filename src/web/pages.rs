@@ -97,7 +97,10 @@ struct Gone<'a> {
 fn page(template: &impl Template) -> Response {
     match template.render() {
         Ok(html) => ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err(e) => {
+            crate::report::failed(&e.into());
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
     }
 }
 

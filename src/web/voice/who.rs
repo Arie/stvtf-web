@@ -299,7 +299,8 @@ fn post_review_match(app: &App, m: Option<&Session>, v: &Match, who: &Who) -> Re
     let Some((_, name)) = crate::matches::live_demos::voices_in(dir, id, file).into_iter().find(|(k, _)| *k == key) else {
         return (StatusCode::BAD_REQUEST, "Not found").into_response();
     };
-    if crate::matches::live_demos::pick(dir, id, file, &key, steamid.as_deref()).is_err() {
+    if let Err(e) = crate::matches::live_demos::pick(dir, id, file, &key, steamid.as_deref()) {
+        crate::report::failed(&e);
         return (StatusCode::INTERNAL_SERVER_ERROR, "Not kept").into_response();
     }
     // For the next match they talk in too: a streamer's word for sure, a player's a suggestion.
