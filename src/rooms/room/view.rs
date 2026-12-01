@@ -179,17 +179,17 @@ impl Room {
     /// An admin's change to the room's own cameras on its map.
     pub(crate) fn change_cameras(&self, change: &Change) -> Result<()> {
         let Some(map) = lock(&self.hub).map.clone() else { bail!("No map yet.") };
-        let mut own = lock(&self.cameras);
+        let own = &mut self.inner().cameras;
         own.change(&map, change)?;
-        self.tell_cameras(&own);
+        self.tell_cameras(own);
         Ok(())
     }
 
     /// The room's own cameras, as saved.
     pub(super) fn keep_cameras(&self, saved: Kept) {
-        let mut own = lock(&self.cameras);
+        let own = &mut self.inner().cameras;
         *own = saved;
-        self.tell_cameras(&own);
+        self.tell_cameras(own);
     }
 
     fn tell_cameras(&self, own: &Kept) {

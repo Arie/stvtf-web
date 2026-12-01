@@ -43,14 +43,8 @@ pub(crate) struct Room {
     pub(super) offer: OnceLock<Offer>,
     /// Where the maps' geometry is kept: the floors arcs and the relay's strokes are laid on.
     pub(super) maps: OnceLock<std::path::PathBuf>,
-    /// The room's own cameras, as its admins placed them.
-    pub(super) cameras: Mutex<cameras::Kept>,
     /// The permanent marker, and the map whose marker the pages and the relay were last told.
     pub(super) marker: MarkerState,
-    /// The names its admins gave the players and teams.
-    pub(super) names: Mutex<Names>,
-    /// The scores its admins gave its games.
-    pub(super) scores: Mutex<Scores>,
     /// The voice handed to its relay, whether it has one or not.
     #[cfg(test)]
     pub(super) relayed: Mutex<Vec<stvtf::relay::VoiceIn>>,
@@ -74,6 +68,12 @@ pub(crate) struct Inner {
     pub(super) spot: Option<Shot>,
     /// Its relay to TF2 clients, and what goes with it.
     pub(super) relay: RelayState,
+    /// The room's own cameras, as its admins placed them.
+    pub(super) cameras: cameras::Kept,
+    /// The names its admins gave the players and teams.
+    pub(super) names: Names,
+    /// The scores its admins gave its games.
+    pub(super) scores: Scores,
 }
 
 /// A room's relay, while the room is open and someone has been on a page of it, and what was
@@ -275,16 +275,16 @@ impl Room {
                 camera: None,
                 spot: None,
                 relay: RelayState::default(),
+                cameras: cameras::Kept::default(),
+                names: Names::default(),
+                scores: Scores::default(),
             }),
             recording,
             state: Mutex::new(state),
             wake: Condvar::new(),
             offer: OnceLock::new(),
             maps: OnceLock::new(),
-            cameras: Mutex::default(),
             marker: MarkerState { strokes: Mutex::new(Markers::new()), load: AtomicUsize::new(load), dirty: AtomicBool::new(true) },
-            names: Mutex::default(),
-            scores: Mutex::default(),
             #[cfg(test)]
             relayed: Mutex::new(Vec::new()),
         });
@@ -315,9 +315,9 @@ impl Room {
             follows_live: st.follows_live,
             decided: st.over == Some(st.load),
             pace: st.pace,
-            names: lock(&self.names).clone(),
-            scores: self.scores_added(),
-            cameras: lock(&self.cameras).clone(),
+            names: inner.names.clone(),
+            scores: inner.scores.added.clone(),
+            cameras: inner.cameras.clone(),
         }
     }
 

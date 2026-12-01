@@ -454,6 +454,6 @@ fn a_rooms_own_cameras_are_on_its_map_told_to_its_pages_and_saved_with_it() {
     let saved = serde_json::to_value(r.saved()).unwrap();
     assert_eq!(saved["cameras"]["maps"]["cp_process_f12"]["cameras"][0]["name"], "Mid");
     r.change_cameras(&serde_json::from_str(r#"{"id":1,"remove":true}"#).unwrap()).unwrap();
-    assert_eq!(lock(&r.cameras).by_map()["cp_process_f12"], []);
+    assert_eq!(r.inner().cameras.by_map()["cp_process_f12"], []);
     r.stop();
 }

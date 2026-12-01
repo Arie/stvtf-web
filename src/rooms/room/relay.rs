@@ -96,7 +96,7 @@ impl Room {
                     // the room's place once it is known.
                     inner.relay.sent = known.then_some(want);
                     // A new relay has no marker yet, nor the room's names.
-                    r.keep_names(lock(&self.names).for_tf2());
+                    r.keep_names(inner.names.for_tf2());
                     r.keep_score(score);
                     inner.relay.current = Some(r);
                     self.marker.dirty.store(true, Ordering::Relaxed);

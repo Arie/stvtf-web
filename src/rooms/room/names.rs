@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 
 use super::Room;
 use crate::matches::hub::announce;
-use crate::sync::lock;
 use crate::voice::ids::account_of;
 
 /// The longest name, and the most players named.
@@ -83,11 +82,12 @@ impl Room {
 
     /// The room's names are `names`: every page and the relay are told.
     pub(super) fn keep_names(&self, names: Names) {
+        let mut inner = self.inner();
         announce(&self.hub, "names", &names.line());
-        if let Some(r) = &self.inner().relay.current {
+        if let Some(r) = &inner.relay.current {
             r.keep_names(names.for_tf2());
         }
-        *lock(&self.names) = names;
+        inner.names = names;
     }
 }
 

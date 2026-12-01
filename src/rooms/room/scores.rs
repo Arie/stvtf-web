@@ -13,6 +13,7 @@ use stvtf::output::Snapshot;
 
 use super::Room;
 use super::play::State;
+use super::state::Inner;
 use crate::matches::hub::announce;
 use crate::matches::recording::Mark;
 use crate::sync::lock;
@@ -92,7 +93,8 @@ impl Room {
     }
 
     fn score_seen(&self, st: &State, own: [i64; 2], moved: bool) {
-        let mut scores = lock(&self.scores);
+        let mut inner = self.inner();
+        let scores = &mut inner.scores;
         if scores.added.is_empty() && scores.told == [0, 0] {
             scores.own = own;
             scores.looked = None;
@@ -103,18 +105,19 @@ impl Room {
         if moved || !same {
             scores.game = (st.load, game_at(&self.wins(st), st.at, own));
             scores.looked = Some(Instant::now());
-            self.tell_score(&mut scores);
+            self.tell_score(&mut inner);
         }
     }
 
     /// Tells the pages what to add to the score of the game the room is in, if that changed.
-    fn tell_score(&self, scores: &mut Scores) {
+    fn tell_score(&self, inner: &mut Inner) {
+        let scores = &mut inner.scores;
         let (load, game) = scores.game;
         let add = scores.added.iter().find(|a| a.load == load && a.game == game).map_or([0, 0], |a| [a.blue, a.red]);
         if add != scores.told {
             scores.told = add;
             announce(&self.hub, "score", &score_line(add));
-            if let Some(r) = &self.inner().relay.current {
+            if let Some(r) = &inner.relay.current {
                 r.keep_score(add);
             }
         }
@@ -132,7 +135,8 @@ impl Room {
             bail!("From 0 to {MAX_SCORE}.");
         }
         let st = lock(&self.state);
-        let mut scores = lock(&self.scores);
+        let mut inner = self.inner();
+        let scores = &mut inner.scores;
         let own = scores.own;
         let (load, game) = (st.load, game_at(&self.wins(&st), st.at, own));
         scores.game = (load, game);
@@ -146,22 +150,18 @@ impl Room {
             }
             scores.added.push(Added { load, game, blue, red });
         }
-        self.tell_score(&mut scores);
+        self.tell_score(&mut inner);
         Ok(())
     }
 
     /// The scores from before (a room picked up again).
     pub(super) fn keep_scores(&self, added: Vec<Added>) {
-        lock(&self.scores).added = added;
+        self.inner().scores.added = added;
     }
 
     /// What the pages were last told to add, for a relay just started.
     pub(super) fn score_told(&self) -> [i64; 2] {
-        lock(&self.scores).told
-    }
-
-    pub(super) fn scores_added(&self) -> Vec<Added> {
-        lock(&self.scores).added.clone()
+        self.inner().scores.told
     }
 }
 
