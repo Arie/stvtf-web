@@ -207,7 +207,7 @@ impl Room {
     }
 
     /// Tells the pages where the relay's camera is, and whether it set off from there.
-    fn tell_spot(&self, spot: Option<Spot>, moving: bool) {
+    pub(super) fn tell_spot(&self, spot: Option<Spot>, moving: bool) {
         let line = match spot {
             Some(s) if moving => serde_json::json!({ "type": "camera", "pos": s.pos, "aim": s.aim, "moving": true }),
             Some(s) => serde_json::json!({ "type": "camera", "pos": s.pos, "aim": s.aim }),

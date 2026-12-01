@@ -1,5 +1,6 @@
 //! An admin's moves, and following again: the page's Live on a map that is over.
 use serde_json::Value;
+use stvtf::relay::Camera;
 
 use super::move_tests::{decided, live_room_at_live_on, on_map, push_server, push_snapshot};
 use super::part::MapChoice;
@@ -8,7 +9,8 @@ use super::play::Control;
 use super::state::Room;
 use super::stream_tests::a_pass;
 use super::tests::until;
-use super::view::{View, ViewPost};
+use super::view::{SpotPost, View, ViewPost};
+use crate::cameras::Spot;
 use crate::matches::hub::subscribe;
 use crate::matches::hub::tests::snapshot;
 use crate::sync::lock;
@@ -127,4 +129,37 @@ fn live_on_a_map_over_with_the_next_playing_goes_there_at_once() {
     let seeks = page.try_iter().filter(|l| l.contains(r#""type":"seek""#)).count();
     assert_eq!(seeks, 1, "one move, not to the old map's end first");
     room.stop();
+}
+
+/// The next process picks a room up with the relay's camera where it was: on the player followed,
+/// at its spot, or at the end of the path it was on.
+#[test]
+fn a_room_picked_up_keeps_the_relay_camera() {
+    let picked_up = |room: &std::sync::Arc<Room>, rec| {
+        let saved = serde_json::to_string(&room.saved()).unwrap();
+        room.stop();
+        Room::restore("r".into(), serde_json::from_str(&saved).unwrap(), rec)
+    };
+    let (room, rec) = live_room_at_live_on("cp_a");
+    let follow = ViewPost { view: View::Follow { player: 4, w: None, h: None }, take: true, page: "a".into() };
+    room.set_view(&follow, "me").unwrap();
+    let again = picked_up(&room, rec.clone());
+    assert_eq!(again.inner().relay_camera(), Some(Camera::Follow { player: 4 }));
+
+    again.set_spot(&SpotPost { pos: Some([10, 20, 30]), aim: Some([40, 50, 60]), path: None }).unwrap();
+    let again = picked_up(&again, rec.clone());
+    let at = again.inner().spot.as_ref().map(|s| s.spot);
+    assert_eq!(at, Some(Spot { pos: [10, 20, 30], aim: [40, 50, 60] }), "at its spot, not on the player");
+
+    let path = vec![[0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0], [5.0, 100.0, 200.0, 300.0, 400.0, 500.0, 600.0]];
+    again.set_spot(&SpotPost { pos: Some([10, 20, 30]), aim: Some([40, 50, 60]), path: Some(path) }).unwrap();
+    let again = picked_up(&again, rec.clone());
+    let at = again.inner().spot.as_ref().map(|s| s.spot);
+    assert_eq!(at, Some(Spot { pos: [100, 200, 300], aim: [400, 500, 600] }), "where its path ends");
+
+    again.set_spot(&SpotPost::default()).unwrap();
+    again.set_view(&ViewPost { view: View::Free, take: true, page: "a".into() }, "me").unwrap();
+    let again = picked_up(&again, rec);
+    assert_eq!(again.inner().relay_camera(), None, "with the director");
+    again.stop();
 }

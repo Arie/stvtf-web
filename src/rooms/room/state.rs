@@ -13,7 +13,7 @@ use super::markers::Markers;
 use super::names::Names;
 use super::play::{Pace, State};
 use super::scores::{Added, Scores};
-use crate::cameras::{self, Shot};
+use crate::cameras::{self, Shot, Spot};
 use crate::matches::hub::{SharedHub, announce};
 use crate::matches::recording::Recording;
 use crate::relays::pool::{Offer, RoomRelay, Was};
@@ -170,6 +170,10 @@ pub(crate) struct Saved {
     /// Its own cameras.
     #[serde(default)]
     pub(super) cameras: cameras::Kept,
+    /// Where the relay's camera stands (where its path ends, if it was moving); none with the
+    /// director, or on the player followed, which the view says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) spot: Option<Spot>,
 }
 
 /// A page in the room, by its guest cookie if it is listed, until dropped.
@@ -222,6 +226,15 @@ impl Saved {
     }
 }
 
+/// The player a view line follows, if it follows one.
+fn followed(view: &str) -> Option<u16> {
+    let v: serde_json::Value = serde_json::from_str(view).ok()?;
+    if v["mode"].as_str() != Some("follow") {
+        return None;
+    }
+    v["player"].as_u64().and_then(|p| u16::try_from(p).ok())
+}
+
 impl Room {
     /// The room `saved` was, back where it was.
     pub(crate) fn restore(id: String, saved: Saved, recording: Arc<Recording>) -> Arc<Room> {
@@ -234,10 +247,21 @@ impl Room {
         let over = saved.decided.then_some(load);
         let (paused, speed, follows_live) = (saved.paused, saved.speed, saved.follows_live);
         let state = State { paused, speed, at, seek: Some(at), stop: false, tick: None, load, follows_live, over, pace };
+        let spot = saved.spot.and_then(|s| Shot::new(s, None).ok());
         let room = Room::run(id, saved.people, saved.leader, saved.view.map(Into::into), state, recording);
         let view = room.inner().view.clone();
-        if let Some(view) = view {
-            announce(&room.hub, "view", &view);
+        if let Some(view) = &view {
+            announce(&room.hub, "view", view);
+        }
+        // The relay's camera as it was: at its spot, else on the player the view follows.
+        let told = spot.as_ref().map(|s| s.spot);
+        {
+            let mut inner = room.inner();
+            inner.camera = view.as_deref().and_then(followed);
+            inner.spot = spot;
+        }
+        if told.is_some() {
+            room.tell_spot(told, false);
         }
         room.keep_scores(saved.scores);
         room.keep_cameras(saved.cameras);
@@ -320,6 +344,7 @@ impl Room {
             names: inner.names.clone(),
             scores: inner.scores.added.clone(),
             cameras: inner.cameras.clone(),
+            spot: inner.spot.as_ref().map(Shot::end),
         }
     }
 

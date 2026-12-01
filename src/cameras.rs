@@ -86,6 +86,13 @@ impl Shot {
         Ok(Shot { spot, path: Arc::new(stvtf::relay::Path { id, began: std::time::Instant::now(), steps: steps.collect() }) })
     }
 
+    /// Where it stands once its path is done.
+    pub(crate) fn end(&self) -> Spot {
+        let Some(last) = self.path.steps.last() else { return self.spot };
+        let whole = |v: [f32; 3]| v.map(|c| c.round() as i32);
+        Spot { pos: whole(last.pos), aim: whole(last.aim) }
+    }
+
     /// As a relay's camera.
     pub(crate) fn for_tf2(&self) -> stvtf::relay::Camera {
         stvtf::relay::Camera::Along(self.path.clone())
