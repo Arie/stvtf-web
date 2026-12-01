@@ -9,10 +9,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 use stvtf::relay::{Beam, Light, Names, Note, VoiceIn, Want};
 
-use super::{ANSWER, AWAY, BeamLine, MAX_VOICE_WAITING, STATUS_EVERY, VoiceLine, WantLine, beam_line};
+use super::wire::{Ack, Line, Request, Response, Started, Status};
+use super::{ANSWER, AWAY, MAX_VOICE_WAITING, STATUS_EVERY, VoiceLine, WantLine, beam_line};
 use crate::relays::pool::Was;
 use crate::sync::lock;
 
@@ -30,40 +32,33 @@ impl Remote {
     }
 
     /// One request and its answer, in the trace of the request being answered.
-    pub(super) fn call(&self, request: &Value) -> Result<Value> {
+    pub(super) fn call<T: DeserializeOwned>(&self, request: &Request) -> Result<Answer<T>> {
         self.call_in(request, crate::report::trace_header())
     }
 
     /// One request and its answer, in `trace`; after one with no answer, calls fail at once for [`AWAY`].
-    pub(super) fn call_in(&self, request: &Value, trace: Option<String>) -> Result<Value> {
-        let mut traced = None;
-        let request = match trace {
-            Some(t) => traced.insert({
-                let mut r = request.clone();
-                r["trace"] = t.into();
-                r
-            }),
-            None => request,
-        };
+    pub(super) fn call_in<T: DeserializeOwned>(&self, request: &Request, trace: Option<String>) -> Result<Answer<T>> {
+        let line = serde_json::to_string(&Line { request, trace })?;
         let mut conn = lock(&self.conn);
         if lock(&self.away).is_some_and(|until| Instant::now() < until) {
             bail!("cannot hear from the relays at {}", self.socket.display());
         }
-        let answer = match self.exchange(&mut conn, request) {
+        let answer = match self.exchange(&mut conn, &line) {
             Ok(a) => a,
             Err(e) => {
                 *lock(&self.away) = Some(Instant::now() + AWAY);
                 return Err(e);
             }
         };
-        if let Some(e) = answer.get("error").and_then(Value::as_str) {
-            bail!("{e}");
+        match serde_json::from_str(&answer)? {
+            Response::Done(a) => Ok(Answer::Is(a)),
+            Response::Gone { .. } => Ok(Answer::Gone),
+            Response::Failed { error } => bail!("{error}"),
         }
-        Ok(answer)
     }
 
-    /// A broken connection is opened again once.
-    pub(super) fn exchange(&self, conn: &mut Option<(UnixStream, BufReader<UnixStream>)>, request: &Value) -> Result<Value> {
+    /// Sends `request`, a JSON line, and reads the answer's. A broken connection is opened again once.
+    pub(super) fn exchange(&self, conn: &mut Option<(UnixStream, BufReader<UnixStream>)>, request: &str) -> Result<String> {
         let mut tried = None;
         for _ in 0..2 {
             if conn.is_none() {
@@ -77,7 +72,7 @@ impl Remote {
             let mut line = String::new();
             let sent = writeln!(w, "{request}").map_err(anyhow::Error::from).and_then(|()| Ok(r.read_line(&mut line)?));
             match sent {
-                Ok(n) if n > 0 => return Ok(serde_json::from_str(&line)?),
+                Ok(n) if n > 0 => return Ok(line),
                 Ok(_) => tried = Some(anyhow::anyhow!("cannot hear from the relays: they hung up")),
                 Err(e) => tried = Some(e),
             }
@@ -90,8 +85,8 @@ impl Remote {
     /// it can; None when every port is taken. A relay it has already plays on where it is, unless
     /// the room's place is `known`.
     pub(crate) fn start(self: &Arc<Self>, room: &str, want: &Want, was: Option<&Was>, known: bool) -> Result<Option<RemoteRelay>> {
-        let answer = self.call(&json!({ "op": "start", "room": room, "want": WantLine::of(want), "was": was, "known": known }))?;
-        let Some(line) = answer.get("line").filter(|l| !l.is_null()).cloned() else { return Ok(None) };
+        let start = Request::Start { room: room.to_string(), want: WantLine::of(want), was: was.cloned(), known };
+        let Answer::Is(Started { line: Some(line) }) = self.call(&start)? else { return Ok(None) };
         let shared = Arc::new(Shared {
             remote: self.clone(),
             room: room.to_string(),
@@ -118,6 +113,12 @@ impl Remote {
         std::thread::spawn(move || tending.tend());
         Ok(Some(RemoteRelay(shared)))
     }
+}
+
+/// The relay process's answer, when it has one: the room may have no relay there.
+pub(super) enum Answer<T> {
+    Is(T),
+    Gone,
 }
 
 /// How a relay's thread stops.
@@ -184,23 +185,23 @@ impl Shared {
     /// what is added to the scores.
     pub(super) fn hand_kept<R>(
         &self,
-        call: &impl Fn(&Value) -> R,
+        call: &impl Fn(&Request) -> R,
         kept: Option<Vec<Beam>>,
         notes: Option<Vec<Note>>,
         (names, score): (Option<Names>, Option<[i64; 2]>),
     ) {
+        let room = || self.room.clone();
         if let Some(kept) = kept {
-            let kept: Vec<BeamLine> = kept.iter().map(beam_line).collect();
-            call(&json!({ "op": "keep", "room": self.room, "beams": kept }));
+            call(&Request::Keep { room: room(), beams: kept.iter().map(beam_line).collect() });
         }
         if let Some(notes) = notes {
-            call(&json!({ "op": "notes", "room": self.room, "notes": notes }));
+            call(&Request::Notes { room: room(), notes });
         }
         if let Some(names) = names {
-            call(&json!({ "op": "names", "room": self.room, "names": names }));
+            call(&Request::Names { room: room(), names });
         }
         if let Some(score) = score {
-            call(&json!({ "op": "score", "room": self.room, "score": score }));
+            call(&Request::Score { room: room(), score });
         }
     }
 
@@ -223,27 +224,28 @@ impl Shared {
                     i.trace.take(),
                 )
             };
-            let call = |request: &Value| self.remote.call_in(request, trace.clone());
+            let call = |request: &Request| self.remote.call_in::<Ack>(request, trace.clone());
+            let room = || self.room.clone();
             match done {
                 Some(Done::End) => {
-                    let _ = call(&json!({ "op": "stop", "room": self.room }));
+                    let _ = call(&Request::Stop { room: room() });
                     return;
                 }
                 Some(Done::LetGo) => return,
                 None => {}
             }
             if let Some(want) = want {
-                let answer = call(&json!({ "op": "follow", "room": self.room, "want": WantLine::of(&want) }));
-                if answer.is_ok_and(|a| a.get("gone").is_some()) {
+                let answer = call(&Request::Follow { room: room(), want: WantLine::of(&want) });
+                if matches!(answer, Ok(Answer::Gone)) {
                     lock(&self.inner).stopped = true;
                 }
             }
             self.hand_kept(&call, kept, notes, (names, score));
             if !voice.is_empty() {
-                let _ = call(&json!({ "op": "voice", "room": self.room, "voice": voice }));
+                let _ = call(&Request::Voice { room: room(), voice });
             }
             if let Some(light) = light {
-                let _ = call(&json!({ "op": "light", "room": self.room, "light": light }));
+                let _ = call(&Request::Light { room: room(), light });
             }
             if asked.elapsed() >= STATUS_EVERY {
                 asked = Instant::now();
@@ -268,15 +270,15 @@ impl Shared {
 
     /// Asks the relay process how the relay is.
     pub(super) fn ask_status(&self) {
-        let answer = self.remote.call(&json!({ "op": "status", "room": self.room }));
+        let answer = self.remote.call::<Status>(&Request::Status { room: self.room.clone() });
         let mut i = lock(&self.inner);
         match answer {
-            Ok(a) if a.get("gone").is_some() => i.stopped = true,
-            Ok(a) => {
-                i.clients = a.get("clients").and_then(Value::as_u64).unwrap_or(0) as usize;
-                i.stopped = a.get("stopped").and_then(Value::as_bool).unwrap_or(false);
-                if let Some(line) = a.get("line") {
-                    i.line = line.clone();
+            Ok(Answer::Gone) => i.stopped = true,
+            Ok(Answer::Is(Status { clients, stopped, line })) => {
+                i.clients = clients;
+                i.stopped = stopped;
+                if let Some(line) = line {
+                    i.line = line;
                 }
             }
             // The relay process is away (restarting): what was last known stands.

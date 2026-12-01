@@ -50,8 +50,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use stvtf::relay::{Handover, Light, Names, Note, Want, Warm};
 
 use crate::matches::sessions::logged;
@@ -63,7 +64,8 @@ mod remote;
 mod wire;
 
 pub(crate) use self::remote::{Remote, RemoteRelay};
-use self::wire::{BeamLine, MAX_VOICE_WAITING, Request, VoiceLine, WantLine, beam, beam_line};
+use self::wire::{Ack, Answer, BeamLine, Line, MAX_VOICE_WAITING, Playing, Request, Started, Status, VoiceLine, WantLine, beam, beam_line};
+pub(crate) use self::wire::{Clients, Response};
 
 /// A relay not asked about for this long is stopped: longer than any deploy takes.
 pub(crate) const LEASE: Duration = Duration::from_mins(2);
@@ -217,27 +219,29 @@ fn take_over(rooms: &Rooms, relays: &Arc<Relays>, file: &Path) {
     }
 }
 
-/// What the relay process on `socket` answers when asked for its TF2 clients: `{"clients": N}`,
-/// or an error from one that does not know the question (and hands none over).
-pub(crate) fn clients(socket: &Path) -> Result<Value> {
+/// `request` and its answer, on a connection of its own to the relay process on `socket`.
+fn ask<T: DeserializeOwned>(socket: &Path, request: &Request) -> Result<Response<T>> {
     let mut conn = UnixStream::connect(socket).with_context(|| format!("cannot reach the relays at {}", socket.display()))?;
     conn.set_read_timeout(Some(ANSWER))?;
-    writeln!(conn, "{}", json!({ "op": "clients" }))?;
+    writeln!(conn, "{}", serde_json::to_string(request)?)?;
     let mut line = String::new();
     BufReader::new(conn).read_line(&mut line)?;
     Ok(serde_json::from_str(&line)?)
 }
 
+/// What the relay process on `socket` answers when asked for its TF2 clients: `{"clients": N}`,
+/// or an error from one that does not know the question (and hands none over).
+pub(crate) fn clients(socket: &Path) -> Result<Response<Clients>> {
+    ask(socket, &Request::Clients {})
+}
+
 /// The demos the relay process on `socket` plays to TF2 clients; none from one that does not know
 /// the question. Errors when none answers in time.
 fn playing(socket: &Path) -> Result<Vec<PathBuf>> {
-    let mut conn = UnixStream::connect(socket)?;
-    conn.set_read_timeout(Some(ANSWER))?;
-    writeln!(conn, "{}", json!({ "op": "playing" }))?;
-    let mut line = String::new();
-    BufReader::new(conn).read_line(&mut line)?;
-    let answer: Value = serde_json::from_str(&line)?;
-    Ok(serde_json::from_value(answer["demos"].clone()).unwrap_or_default())
+    Ok(match ask(socket, &Request::Playing {})? {
+        Response::Done(Playing { demos }) => demos,
+        Response::Failed { .. } | Response::Gone { .. } => Vec::new(),
+    })
 }
 
 /// Waits while another relay process holds `socket`'s lock or accepts on it (one from before the
@@ -332,15 +336,15 @@ fn reap(rooms: &Rooms, lease: Duration) -> ! {
 fn answer(conn: UnixStream, rooms: &Rooms, relays: &Arc<Relays>) -> Result<()> {
     let mut out = conn.try_clone()?;
     for line in BufReader::new(conn).lines() {
-        let answer = match serde_json::from_str::<Value>(&line?).and_then(|v| Ok((Request::deserialize(&v)?, v))) {
+        let answer = match serde_json::from_str::<Line<Request>>(&line?) {
             // In the trace of the stv.tf request that asked, tagged with its room.
-            Ok((r, v)) => {
-                let (op, room) = (v["op"].as_str().unwrap_or_default(), v["room"].as_str().unwrap_or_default());
-                crate::report::continued(&format!("relay {op}"), v["trace"].as_str(), &[("room", room)], || handle(r, rooms, relays))
+            Ok(Line { request, trace }) => {
+                let (op, room) = (request.op(), request.room().to_string());
+                crate::report::continued(&format!("relay {op}"), trace.as_deref(), &[("room", &room)], || handle(request, rooms, relays))
             }
-            Err(e) => json!({ "error": format!("{e}") }),
+            Err(e) => Response::Failed { error: format!("{e}") },
         };
-        writeln!(out, "{answer}")?;
+        writeln!(out, "{}", serde_json::to_string(&answer)?)?;
     }
     Ok(())
 }
@@ -356,7 +360,7 @@ fn said_of(room: &str, started: &Result<Option<LocalRelay>>) {
 }
 
 /// Room `room`'s relay, started if it has none or its own stopped; its page line.
-fn start(room: String, want: WantLine, known: bool, mut was: Option<Was>, rooms: &Rooms, relays: &Arc<Relays>) -> Value {
+fn start(room: String, want: WantLine, known: bool, mut was: Option<Was>, rooms: &Rooms, relays: &Arc<Relays>) -> Response<Answer> {
     let mut all = lock(rooms);
     if let Some(l) = all.get_mut(&room) {
         if !l.relay.stopped() {
@@ -365,7 +369,7 @@ fn start(room: String, want: WantLine, known: bool, mut was: Option<Was>, rooms:
                 l.shows.want = want.want();
                 l.relay.follow(l.shows.want.clone());
             }
-            return json!({ "line": l.relay.line() });
+            return line_is(Some(l.relay.line()));
         }
         // Stopped: a new one on its port.
         was = was.or_else(|| Some(l.relay.was()));
@@ -378,73 +382,81 @@ fn start(room: String, want: WantLine, known: bool, mut was: Option<Was>, rooms:
         Ok(Some(relay)) => {
             let line = relay.line();
             all.insert(room, Leased { relay, seen: Instant::now(), shows: Shows::of(want) });
-            json!({ "line": line })
+            line_is(Some(line))
         }
-        Ok(None) => json!({ "line": null }),
-        Err(e) => json!({ "error": format!("{e:#}") }),
+        Ok(None) => line_is(None),
+        Err(e) => Response::Failed { error: format!("{e:#}") },
     }
 }
 
-fn handle(r: Request, rooms: &Rooms, relays: &Arc<Relays>) -> Value {
+fn line_is(line: Option<Value>) -> Response<Answer> {
+    Response::Done(Answer::Started(Started { line }))
+}
+
+fn done() -> Response<Answer> {
+    Response::Done(Answer::Ack(Ack {}))
+}
+
+fn handle(r: Request, rooms: &Rooms, relays: &Arc<Relays>) -> Response<Answer> {
     match r {
         Request::Start { room, want, was, known } => start(room, want, known, was, rooms, relays),
         Request::Follow { room, want } => in_room(rooms, &room, |l| {
             l.seen = Instant::now();
             l.shows.want = want.want();
             l.relay.follow(l.shows.want.clone());
-            json!({})
+            done()
         }),
         Request::Status { room } => in_room(rooms, &room, |l| {
             l.seen = Instant::now();
-            json!({ "clients": l.relay.clients(), "stopped": l.relay.stopped(), "line": l.relay.line() })
+            Response::Done(Answer::Status(Status { clients: l.relay.clients(), stopped: l.relay.stopped(), line: Some(l.relay.line()) }))
         }),
         Request::Keep { room, beams } => in_room(rooms, &room, |l| {
             l.relay.keep(beams.iter().map(beam).collect());
             l.shows.beams = beams;
-            json!({})
+            done()
         }),
         Request::Notes { room, notes } => in_room(rooms, &room, |l| {
             l.shows.notes.clone_from(&notes);
             l.relay.keep_notes(notes);
-            json!({})
+            done()
         }),
         Request::Names { room, names } => in_room(rooms, &room, |l| {
             l.shows.names.clone_from(&names);
             l.relay.keep_names(names);
-            json!({})
+            done()
         }),
         Request::Score { room, score } => in_room(rooms, &room, |l| {
             l.shows.score = score;
             l.relay.keep_score(score);
-            json!({})
+            done()
         }),
         Request::Voice { room, voice } => in_room(rooms, &room, |l| {
             for v in voice.iter().filter_map(VoiceLine::voice) {
                 l.relay.voice(v);
             }
-            json!({})
+            done()
         }),
         Request::Light { room, light } => in_room(rooms, &room, |l| {
             l.shows.light = light;
             l.relay.keep_light(light);
-            json!({})
+            done()
         }),
         Request::Stop { room } => {
             lock(rooms).remove(&room);
-            json!({})
+            done()
         }
-        Request::Clients {} => json!({ "clients": lock(rooms).values().map(|l| l.relay.clients()).sum::<usize>() }),
+        Request::Clients {} => Response::Done(Answer::Clients(Clients { clients: lock(rooms).values().map(|l| l.relay.clients()).sum() })),
         Request::Playing {} => {
             let all = lock(rooms);
             let with_clients = all.values().filter(|l| l.relay.clients() > 0 && !l.relay.stopped());
-            json!({ "demos": with_clients.map(|l| l.shows.want.demo.clone()).collect::<Vec<_>>() })
+            Response::Done(Answer::Playing(Playing { demos: with_clients.map(|l| l.shows.want.demo.clone()).collect() }))
         }
     }
 }
 
 /// `f`'s answer for relay `room`, or that it is gone.
-fn in_room(rooms: &Rooms, room: &str, f: impl FnOnce(&mut Leased) -> Value) -> Value {
-    lock(rooms).get_mut(room).map_or_else(|| json!({ "gone": true }), f)
+fn in_room(rooms: &Rooms, room: &str, f: impl FnOnce(&mut Leased) -> Response<Answer>) -> Response<Answer> {
+    lock(rooms).get_mut(room).map_or(Response::Gone { gone: true }, f)
 }
 
 #[cfg(test)]

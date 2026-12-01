@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use serde_json::json;
 use stvtf::relay::{Beam, Camera, Path as CameraPath, Step, VoiceIn, Want};
 
 use super::wire::*;
@@ -46,6 +47,10 @@ fn names_go_to_the_relay_process_as_they_were() {
 /// A request made while stv.tf answers one of its own goes in that one's trace.
 #[test]
 fn a_request_carries_the_trace_it_was_asked_in() {
+    #[derive(Deserialize)]
+    struct Asked {
+        asked: Value,
+    }
     crate::report::on_for_tests();
     let dir = TempDir::new("trace");
     let socket = dir.join("r.sock");
@@ -58,10 +63,15 @@ fn a_request_carries_the_trace_it_was_asked_in() {
         }
     });
     let remote = Remote::new(&socket);
+    let status = || Request::Status { room: "r".into() };
+    let asked = |answer: Result<remote::Answer<Asked>>| match answer {
+        Ok(remote::Answer::Is(Asked { asked })) => asked,
+        _ => panic!("no answer"),
+    };
     let header = "0123456789abcdef0123456789abcdef-0123456789abcdef-0";
-    let asked = crate::report::continued("t", Some(header), &[], || remote.call(&json!({ "op": "status" }))).unwrap();
-    assert!(asked["asked"]["trace"].as_str().is_some_and(|t| t.starts_with("0123456789abcdef0123456789abcdef-")), "{asked}");
-    assert!(remote.call(&json!({ "op": "status" })).unwrap()["asked"].get("trace").is_none());
+    let traced = asked(crate::report::continued("t", Some(header), &[], || remote.call(&status())));
+    assert!(traced["trace"].as_str().is_some_and(|t| t.starts_with("0123456789abcdef0123456789abcdef-")), "{traced}");
+    assert!(asked(remote.call(&status())).get("trace").is_none());
 }
 
 #[test]
@@ -166,9 +176,11 @@ fn nothing_waits_on_a_relay_in_the_relay_process() {
 fn the_relay_process_says_how_many_tf2_clients_it_has() {
     let dir = TempDir::new("stvtf-relay-clients");
     let (socket, _) = serving(&dir, LEASE);
-    assert_eq!(clients(&socket).unwrap(), json!({ "clients": 0 }));
+    let asked = || serde_json::to_string(&clients(&socket).unwrap()).unwrap();
+    // bin/relays reads it so.
+    assert_eq!(asked(), r#"{"clients":0}"#);
     let _relay = start_when_free(&Remote::new(&socket), "r", None);
-    assert_eq!(clients(&socket).unwrap(), json!({ "clients": 0 }));
+    assert_eq!(asked(), r#"{"clients":0}"#);
 }
 
 /// A relay process started beside one that serves the socket waits for it to go (a deploy
@@ -291,4 +303,120 @@ fn a_room_finds_its_relay_again_and_ends_it() {
     drop(b);
     std::thread::sleep(Duration::from_millis(2500));
     assert!(next.start("room-c", &want(), None, true).unwrap().is_some(), "the lease ran out");
+}
+
+/// Each request as stv.tf writes it today, keys in the order it writes them; the relay process
+/// reads it, and writing it again gives the same JSON. An stv.tf and a relay process of different
+/// versions meet in every deploy: a change here must be one both read.
+#[test]
+fn requests_on_the_wire_are_as_they_were() {
+    let want = r#"{"age_ms":20,"demo":"/d/a.dem","follow":3,"from_start":false,"paused":false,"speed":1.0,"tick":500}"#;
+    let path = r#"{"age_ms":20,"demo":"/d/a.dem","from_start":true,"path":{"age_ms":5,"id":7,"steps":[[0.0,1.0,2.0,3.0,4.0,5.0,6.5]]},"paused":true,"speed":2.0,"tick":0}"#;
+    let note = r#"{"at":[1.0,2.0,3.0],"id":3,"player":7,"text":"lobby"}"#;
+    let light = r#"{"at":[1.0,2.0,3.0],"exponent":5,"radius":500.0,"rgb":[255,128,0]}"#;
+    let voice = r#"{"frames":["aAEC","Aw=="],"rate":24000,"steamid":"[U:1:5]","user":7}"#;
+    let lines = [
+        format!(r#"{{"known":true,"op":"start","room":"r","want":{want},"was":{{"password":"abc123","port":27020}}}}"#),
+        format!(r#"{{"known":false,"op":"start","room":"r","want":{want},"was":null}}"#),
+        format!(r#"{{"op":"follow","room":"r","want":{path}}}"#),
+        r#"{"op":"status","room":"r"}"#.into(),
+        r#"{"op":"status","room":"r","trace":"0123456789abcdef0123456789abcdef-0123456789abcdef-0"}"#.into(),
+        r#"{"beams":[[1.5,-2.0,3.0,4.0,5.0,-6.25,255.0,128.0,0.0,4.0,3.0,20.0]],"op":"keep","room":"r"}"#.into(),
+        format!(r#"{{"notes":[{note}],"op":"notes","room":"r"}}"#),
+        r#"{"names":{"players":{"[U:1:5]":"Five"},"teams":{"red":"Reds"}},"op":"names","room":"r"}"#.into(),
+        r#"{"op":"score","room":"r","score":[1,-2]}"#.into(),
+        format!(r#"{{"op":"voice","room":"r","voice":[{voice}]}}"#),
+        format!(r#"{{"light":{light},"op":"light","room":"r"}}"#),
+        r#"{"light":null,"op":"light","room":"r"}"#.into(),
+        r#"{"op":"stop","room":"r"}"#.into(),
+        r#"{"op":"clients"}"#.into(),
+        r#"{"op":"playing"}"#.into(),
+    ];
+    for line in &lines {
+        let read: Line<Request> = serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}"));
+        assert_eq!(serde_json::to_value(&read).unwrap(), serde_json::from_str::<Value>(line).unwrap(), "{line}");
+    }
+    // As stv.tf makes them.
+    let want_line = || WantLine {
+        demo: "/d/a.dem".into(),
+        tick: 500,
+        age_ms: 20,
+        paused: false,
+        speed: 1.0,
+        from_start: false,
+        follow: Some(3),
+        path: None,
+        fixed: None,
+    };
+    let made = [
+        Request::Start { room: "r".into(), want: want_line(), was: Some(Was { port: 27020, password: "abc123".into() }), known: true },
+        Request::Start { room: "r".into(), want: want_line(), was: None, known: false },
+    ];
+    for (request, line) in made.iter().zip(&lines) {
+        let written = serde_json::to_string(&Line { request, trace: None }).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&written).unwrap(), serde_json::from_str::<Value>(line).unwrap());
+    }
+    // From an stv.tf before `known`, and one after with fields this one does not know.
+    let older = format!(r#"{{"op":"start","room":"r","want":{want},"was":null}}"#);
+    assert!(matches!(serde_json::from_str(&older), Ok(Line { request: Request::Start { known: true, .. }, .. })));
+    let newer = r#"{"op":"status","room":"r","new":1}"#;
+    assert!(matches!(serde_json::from_str(newer), Ok(Line { request: Request::Status { .. }, trace: None })));
+    assert!(serde_json::from_str::<Line<Request>>(r#"{"op":"newer","room":"r"}"#).is_err());
+}
+
+/// `wire` read as stv.tf reads it, which writes it again as it was.
+fn read<T: DeserializeOwned + Serialize>(wire: &str) -> Response<T> {
+    let read: Response<T> = serde_json::from_str(wire).unwrap_or_else(|e| panic!("{wire}: {e}"));
+    assert_eq!(serde_json::to_value(&read).unwrap(), serde_json::from_str::<Value>(wire).unwrap(), "{wire}");
+    read
+}
+
+/// Each answer as the relay process writes it today; stv.tf reads it, and the relay process
+/// writes the same JSON.
+#[test]
+fn answers_on_the_wire_are_as_they_were() {
+    let line = r#"{"address":null,"connect":"127.0.0.1:27020","password":"abc123","port":27020,"problem":null,"type":"relay"}"#;
+    let line_value = || Some(serde_json::from_str::<Value>(line).unwrap());
+    let written = |answer: Response<Answer>, wire: &str| {
+        assert_eq!(serde_json::to_value(answer).unwrap(), serde_json::from_str::<Value>(wire).unwrap(), "{wire}");
+    };
+    let started = format!(r#"{{"line":{line}}}"#);
+    written(line_is(line_value()), &started);
+    assert!(matches!(read::<Started>(&started), Response::Done(Started { line: Some(_) })));
+    written(line_is(None), r#"{"line":null}"#);
+    assert!(matches!(read::<Started>(r#"{"line":null}"#), Response::Done(Started { line: None })));
+
+    let status = format!(r#"{{"clients":2,"line":{line},"stopped":false}}"#);
+    written(Response::Done(Answer::Status(Status { clients: 2, stopped: false, line: line_value() })), &status);
+    assert!(matches!(read::<Status>(&status), Response::Done(Status { clients: 2, stopped: false, line: Some(_) })));
+
+    written(done(), "{}");
+    assert!(matches!(read::<Ack>("{}"), Response::Done(Ack {})));
+    written(Response::Gone { gone: true }, r#"{"gone":true}"#);
+    assert!(matches!(read::<Status>(r#"{"gone":true}"#), Response::Gone { gone: true }));
+    written(Response::Failed { error: "unknown variant".into() }, r#"{"error":"unknown variant"}"#);
+    assert!(matches!(read::<Ack>(r#"{"error":"unknown variant"}"#), Response::Failed { .. }));
+
+    written(Response::Done(Answer::Clients(Clients { clients: 3 })), r#"{"clients":3}"#);
+    assert!(matches!(read::<Clients>(r#"{"clients":3}"#), Response::Done(Clients { clients: 3 })));
+    written(Response::Done(Answer::Playing(Playing { demos: vec!["/d/a.dem".into()] })), r#"{"demos":["/d/a.dem"]}"#);
+    assert!(matches!(read::<Playing>(r#"{"demos":["/d/a.dem"]}"#), Response::Done(Playing { demos }) if demos.len() == 1));
+
+    // From a relay process with fields this one does not know.
+    let newer = r#"{"clients":1,"stopped":true,"later":[1]}"#;
+    assert!(matches!(serde_json::from_str(newer), Ok(Response::Done(Status { clients: 1, stopped: true, line: None }))));
+}
+
+/// A request the relay process does not know is answered with why, and the connection goes on.
+#[test]
+fn the_relay_process_answers_a_request_it_does_not_know() {
+    let dir = TempDir::new("relay-unknown");
+    let (socket, _) = serving(&dir, LEASE);
+    let mut conn = UnixStream::connect(&socket).unwrap();
+    let mut lines = BufReader::new(conn.try_clone().unwrap()).lines();
+    writeln!(conn, r#"{{"op":"newer","room":"r"}}"#).unwrap();
+    let answer: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    assert!(answer["error"].as_str().is_some_and(|e| e.contains("newer")), "{answer}");
+    writeln!(conn, r#"{{"op":"clients"}}"#).unwrap();
+    assert_eq!(lines.next().unwrap().unwrap(), r#"{"clients":0}"#);
 }

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use stvtf::relay::{Beam, Camera, Light, Names, Note, Path as CameraPath, Step, VoiceIn, Want};
 
 use crate::relays::pool::Was;
@@ -115,9 +116,13 @@ impl WantLine {
     }
 }
 
-#[derive(Deserialize)]
+/// A request from stv.tf. Both sides read fields they do not know past, and a request the relay
+/// process does not know gets an [`Response::Failed`]: an stv.tf and a relay process of different
+/// versions meet in every deploy.
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub(super) enum Request {
+    /// Answered with [`Started`].
     Start {
         room: String,
         want: WantLine,
@@ -131,6 +136,7 @@ pub(super) enum Request {
         room: String,
         want: WantLine,
     },
+    /// Answered with [`Status`].
     Status {
         room: String,
     },
@@ -161,8 +167,116 @@ pub(super) enum Request {
     Stop {
         room: String,
     },
+    /// Answered with [`Clients`].
     Clients {},
+    /// Answered with [`Playing`].
     Playing {},
+}
+
+impl Request {
+    /// Its `op`, for the trace.
+    pub(super) fn op(&self) -> &'static str {
+        match self {
+            Request::Start { .. } => "start",
+            Request::Follow { .. } => "follow",
+            Request::Status { .. } => "status",
+            Request::Keep { .. } => "keep",
+            Request::Notes { .. } => "notes",
+            Request::Names { .. } => "names",
+            Request::Score { .. } => "score",
+            Request::Voice { .. } => "voice",
+            Request::Light { .. } => "light",
+            Request::Stop { .. } => "stop",
+            Request::Clients {} => "clients",
+            Request::Playing {} => "playing",
+        }
+    }
+
+    /// The room it is about; empty for those about all.
+    pub(super) fn room(&self) -> &str {
+        match self {
+            Request::Start { room, .. }
+            | Request::Follow { room, .. }
+            | Request::Status { room }
+            | Request::Keep { room, .. }
+            | Request::Notes { room, .. }
+            | Request::Names { room, .. }
+            | Request::Score { room, .. }
+            | Request::Voice { room, .. }
+            | Request::Light { room, .. }
+            | Request::Stop { room } => room,
+            Request::Clients {} | Request::Playing {} => "",
+        }
+    }
+}
+
+/// A [`Request`] on the wire: its fields and, beside them, the trace of the stv.tf request that
+/// made it.
+#[derive(Deserialize, Serialize)]
+pub(super) struct Line<R> {
+    #[serde(flatten)]
+    pub(super) request: R,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) trace: Option<String>,
+}
+
+/// The relay process's answer to a [`Request`]: `T`, or that the room has no relay there, or why
+/// it could not answer.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub(crate) enum Response<T> {
+    Failed { error: String },
+    Gone { gone: bool },
+    Done(T),
+}
+
+/// The answer to a request that asks nothing: `{}`.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub(super) struct Ack {}
+
+/// The answer to [`Request::Start`].
+#[derive(Debug, Deserialize, Serialize)]
+pub(super) struct Started {
+    /// The relay's page line; null when every port is taken.
+    #[serde(default)]
+    pub(super) line: Option<Value>,
+}
+
+/// The answer to [`Request::Status`].
+#[derive(Debug, Deserialize, Serialize)]
+pub(super) struct Status {
+    /// TF2 clients in.
+    #[serde(default)]
+    pub(super) clients: usize,
+    #[serde(default)]
+    pub(super) stopped: bool,
+    /// The relay's page line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) line: Option<Value>,
+}
+
+/// The answer to [`Request::Clients`]: TF2 clients in, over all rooms.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct Clients {
+    pub(super) clients: usize,
+}
+
+/// The answer to [`Request::Playing`]: the demos played to TF2 clients.
+#[derive(Debug, Deserialize, Serialize)]
+pub(super) struct Playing {
+    #[serde(default)]
+    pub(super) demos: Vec<PathBuf>,
+}
+
+/// What the relay process answers, of any request.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(super) enum Answer {
+    Ack(Ack),
+    Started(Started),
+    Status(Status),
+    Clients(Clients),
+    Playing(Playing),
 }
 
 /// A [`VoiceIn`] on the wire: its frames in base64.

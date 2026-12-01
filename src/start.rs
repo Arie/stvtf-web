@@ -194,7 +194,10 @@ pub(super) fn keep_log(options: &Options) {
 /// clients instead. None when `options` ask for neither.
 pub(super) fn relay_process(options: &Options, stop: &'static AtomicBool) -> Option<Result<()>> {
     if let Some(socket) = &options.relay_clients {
-        return Some(super::relays::daemon::clients(socket).map(|answer| println!("{answer}")));
+        return Some(super::relays::daemon::clients(socket).and_then(|answer| {
+            println!("{}", serde_json::to_string(&answer)?);
+            Ok(())
+        }));
     }
     let (Some(socket), Some((host, ports))) = (&options.relay_daemon, &options.relays) else { return None };
     tracing::info!("relays on {host}, ports {}-{}", ports.start(), ports.end());
