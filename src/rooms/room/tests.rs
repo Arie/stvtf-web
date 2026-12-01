@@ -405,36 +405,36 @@ fn the_relays_camera_is_at_the_spot_an_admin_put_it_until_a_player_is_followed()
     let r = room(1);
     let follow = |player| ViewPost { view: View::Follow { player, w: None, h: None }, take: true, page: "a".into() };
     r.set_view(&follow(4), "me").unwrap();
-    assert_eq!(r.relay_camera(), Some(Camera::Follow { player: 4 }));
+    assert_eq!(r.inner().relay_camera(), Some(Camera::Follow { player: 4 }));
     let at = SpotPost { pos: Some([0, 0, 1500]), aim: Some([0, 0, 400]), path: None };
     r.set_spot(&at).unwrap();
-    let Some(Camera::Along(still)) = r.relay_camera() else { panic!() };
+    let Some(Camera::Along(still)) = r.inner().relay_camera() else { panic!() };
     assert_eq!((still.steps.len(), still.steps[0].pos, still.steps[0].aim), (1, [0.0, 0.0, 1500.0], [0.0, 0.0, 400.0]));
     // Put at the same spot again, it is still the same camera.
     r.set_spot(&at).unwrap();
-    assert_eq!(r.relay_camera(), Some(Camera::Along(still.clone())));
+    assert_eq!(r.inner().relay_camera(), Some(Camera::Along(still.clone())));
     // The admin's own view moving is not a player chosen.
     r.set_view(&ViewPost { view: View::Follow { player: 4, w: Some(3000.0), h: Some(2000.0) }, take: false, page: "a".into() }, "me")
         .unwrap();
-    assert_eq!(r.relay_camera(), Some(Camera::Along(still)));
+    assert_eq!(r.inner().relay_camera(), Some(Camera::Along(still)));
     let told = |r: &Room| subscribe(&r.hub, false).try_iter().find(|l| l.contains(r#""type":"camera""#)).unwrap();
     assert_eq!(&*told(&r), r#"{"aim":[0,0,400],"pos":[0,0,1500],"type":"camera"}"#);
     // A path sets it off; the same path given again sets it off anew.
     let rows = vec![[0.0, 0.0, 0.0, 1500.0, 0.0, 0.0, 400.0], [4.0, 500.0, 0.0, 1500.0, 0.0, 0.0, 400.0]];
     let along = SpotPost { path: Some(rows), ..at };
     r.set_spot(&along).unwrap();
-    let Some(Camera::Along(first)) = r.relay_camera() else { panic!() };
+    let Some(Camera::Along(first)) = r.inner().relay_camera() else { panic!() };
     assert_eq!(first.steps.len(), 2);
     // Set off from its spot: the pages are told `moving`, and told again when it is put back.
     assert_eq!(&*told(&r), r#"{"aim":[0,0,400],"moving":true,"pos":[0,0,1500],"type":"camera"}"#);
     std::thread::sleep(Duration::from_millis(2));
     r.set_spot(&along).unwrap();
-    let Some(Camera::Along(again)) = r.relay_camera() else { panic!() };
+    let Some(Camera::Along(again)) = r.inner().relay_camera() else { panic!() };
     assert!(again.id != first.id && again.steps == first.steps);
     r.set_spot(&at).unwrap();
     assert_eq!(&*told(&r), r#"{"aim":[0,0,400],"pos":[0,0,1500],"type":"camera"}"#);
     r.set_view(&follow(5), "me").unwrap();
-    assert_eq!(r.relay_camera(), Some(Camera::Follow { player: 5 }));
+    assert_eq!(r.inner().relay_camera(), Some(Camera::Follow { player: 5 }));
     assert_eq!(&*told(&r), r#"{"type":"camera"}"#);
     assert!(r.set_spot(&SpotPost { pos: Some([0, 0, 99_999]), aim: Some([0, 0, 400]), path: None }).is_err());
     assert!(r.set_spot(&SpotPost { path: Some(Vec::new()), ..SpotPost::default() }).is_err());

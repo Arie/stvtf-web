@@ -43,8 +43,6 @@ pub(crate) struct Room {
     pub(super) offer: OnceLock<Offer>,
     /// Where the maps' geometry is kept: the floors arcs and the relay's strokes are laid on.
     pub(super) maps: OnceLock<std::path::PathBuf>,
-    /// Its relay to TF2 clients, and what goes with it.
-    pub(super) relay: RelayState,
     /// The room's own cameras, as its admins placed them.
     pub(super) cameras: Mutex<cameras::Kept>,
     /// The permanent marker, and the map whose marker the pages and the relay were last told.
@@ -74,22 +72,24 @@ pub(crate) struct Inner {
     pub(super) camera: Option<u16>,
     /// Where an admin put the relay's camera instead: a spot, and the path it set off on if any.
     pub(super) spot: Option<Shot>,
+    /// Its relay to TF2 clients, and what goes with it.
+    pub(super) relay: RelayState,
 }
 
 /// A room's relay, while the room is open and someone has been on a page of it, and what was
 /// last said of it.
 #[derive(Default)]
 pub(super) struct RelayState {
-    pub(super) current: Mutex<Option<RoomRelay>>,
+    pub(super) current: Option<RoomRelay>,
     /// What its pages were last told of the relay.
-    pub(super) said: Mutex<Option<String>>,
+    pub(super) said: Option<String>,
     /// What its relay was last told.
-    pub(super) sent: Mutex<Option<stvtf::relay::Want>>,
+    pub(super) sent: Option<stvtf::relay::Want>,
     /// Its relay's port and password, for one started again.
-    pub(super) was: Mutex<Option<Was>>,
+    pub(super) was: Option<Was>,
     /// The last relay that could not start: when, and why, so it is tried again and logged at a
     /// pace (the relay process may be away for a while).
-    pub(super) failed: Mutex<Option<(Instant, String)>>,
+    pub(super) failed: Option<(Instant, String)>,
 }
 
 /// A room's permanent marker strokes, by the map they are on.
@@ -242,7 +242,7 @@ impl Room {
         if !saved.names.is_empty() {
             room.keep_names(saved.names);
         }
-        *lock(&room.relay.was) = saved.relay;
+        room.inner().relay.was = saved.relay;
         let mut markers = saved.markers;
         if !saved.marker.is_empty() {
             markers.entry(watchable).or_insert(saved.marker);
@@ -274,13 +274,13 @@ impl Room {
                 before_follow: None,
                 camera: None,
                 spot: None,
+                relay: RelayState::default(),
             }),
             recording,
             state: Mutex::new(state),
             wake: Condvar::new(),
             offer: OnceLock::new(),
             maps: OnceLock::new(),
-            relay: RelayState::default(),
             cameras: Mutex::default(),
             marker: MarkerState { strokes: Mutex::new(Markers::new()), load: AtomicUsize::new(load), dirty: AtomicBool::new(true) },
             names: Mutex::default(),
@@ -310,7 +310,7 @@ impl Room {
             view: inner.view.as_deref().map(str::to_string),
             marker: Vec::new(),
             markers: lock(&self.marker.strokes).clone(),
-            relay: lock(&self.relay.was).clone(),
+            relay: inner.relay.was.clone(),
             load: Some(st.load),
             follows_live: st.follows_live,
             decided: st.over == Some(st.load),
@@ -393,10 +393,11 @@ impl Room {
 
     /// How long nobody has watched, if nobody does (on a page, or in TF2).
     pub(crate) fn idle_for(&self) -> Option<Duration> {
-        if self.relay_clients() > 0 {
+        let inner = self.inner();
+        if inner.relay_clients() > 0 {
             return None;
         }
-        self.inner().idle_since.map(|t| t.elapsed())
+        inner.idle_since.map(|t| t.elapsed())
     }
 
     /// The timeline's marks, those of its map, from the `from`th of the match on, and how many
@@ -413,7 +414,7 @@ impl Room {
     pub(crate) fn stop(&self) {
         lock(&self.state).stop = true;
         self.wake.notify_all();
-        if let Some(r) = lock(&self.relay.current).take() {
+        if let Some(r) = self.inner().relay.current.take() {
             r.end();
         }
     }

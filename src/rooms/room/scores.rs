@@ -114,7 +114,7 @@ impl Room {
         if add != scores.told {
             scores.told = add;
             announce(&self.hub, "score", &score_line(add));
-            if let Some(r) = &*lock(&self.relay.current) {
+            if let Some(r) = &self.inner().relay.current {
                 r.keep_score(add);
             }
         }

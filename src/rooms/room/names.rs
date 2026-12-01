@@ -84,7 +84,7 @@ impl Room {
     /// The room's names are `names`: every page and the relay are told.
     pub(super) fn keep_names(&self, names: Names) {
         announce(&self.hub, "names", &names.line());
-        if let Some(r) = &*lock(&self.relay.current) {
+        if let Some(r) = &self.inner().relay.current {
             r.keep_names(names.for_tf2());
         }
         *lock(&self.names) = names;

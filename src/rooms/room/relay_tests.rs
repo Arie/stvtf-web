@@ -119,7 +119,7 @@ fn relayed_room(relays: &RelayProcess) -> (Arc<Room>, super::state::Watching, Te
     let (room, dir) = arc_room();
     room.offer_relay(relays.offer());
     let page = room.join("me", None, None, true);
-    assert!(lock(&room.relay.current).is_some());
+    assert!(room.inner().relay.current.is_some());
     (room, page, dir)
 }
 
@@ -136,16 +136,16 @@ fn a_room_gets_a_relay_when_someone_is_on_a_page_and_tells_it_where_it_goes() {
     let mut page = subscribe(&room.hub, false);
     room.offer_relay(offer(Arc::new(Pool::Local(Relays::new("127.0.0.1", [port])))));
     let _overlay = room.join("me", None, None, false);
-    assert!(lock(&room.relay.current).is_none(), "nobody to connect from TF2");
+    assert!(room.inner().relay.current.is_none(), "nobody to connect from TF2");
     let _page = room.join("me", None, None, true);
     let line = page.try_iter().filter(|l| l.contains(r#""type":"relay""#)).last().expect("the pages are told");
     let line: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(line["connect"], format!("127.0.0.1:{port}"));
     assert_eq!(room.saved().relay.map(|was| was.port), Some(port), "kept for the next stv.tf");
     seek_to_half_a_minute(&room);
-    until("the relay told of the seek", || lock(&room.relay.sent).as_ref().is_some_and(|w| w.paused && near_tick_2000(w.tick.into())));
+    until("the relay told of the seek", || room.inner().relay.sent.as_ref().is_some_and(|w| w.paused && near_tick_2000(w.tick.into())));
     room.stop();
-    assert!(lock(&room.relay.current).is_none());
+    assert!(room.inner().relay.current.is_none());
 }
 
 #[test]
@@ -155,15 +155,15 @@ fn a_relay_that_cannot_start_is_tried_again_after_a_while() {
     let room = room_of_snapshots();
     room.offer_relay(offer(Arc::new(Pool::Local(Relays::new("127.0.0.1", [port])))));
     let _page = room.join("me", None, None, true);
-    let failed = lock(&room.relay.failed).clone().expect("the port is taken");
+    let failed = room.inner().relay.failed.clone().expect("the port is taken");
     assert!(failed.1.contains(&port.to_string()), "{}", failed.1);
     drop(taken);
     room.tend_relay();
-    assert!(lock(&room.relay.current).is_none(), "not tried again yet");
-    lock(&room.relay.failed).as_mut().unwrap().0 = Instant::now().checked_sub(RELAY_RETRY).unwrap();
+    assert!(room.inner().relay.current.is_none(), "not tried again yet");
+    room.inner().relay.failed.as_mut().unwrap().0 = Instant::now().checked_sub(RELAY_RETRY).unwrap();
     room.tend_relay();
-    assert!(lock(&room.relay.current).is_some());
-    assert!(lock(&room.relay.failed).is_none());
+    assert!(room.inner().relay.current.is_some());
+    assert!(room.inner().relay.failed.is_none());
     room.stop();
 }
 
@@ -175,11 +175,13 @@ fn a_room_with_every_port_taken_gets_its_relay_once_one_is_free() {
     let room = room_of_snapshots();
     room.offer_relay(offer(Arc::new(Pool::Local(relays))));
     let _page = room.join("me", None, None, true);
-    assert!(lock(&room.relay.current).is_none() && lock(&room.relay.failed).is_none());
+    let inner = room.inner();
+    assert!(inner.relay.current.is_none() && inner.relay.failed.is_none());
+    drop(inner);
     drop(other);
     until("the port to come back", || {
         room.tend_relay();
-        lock(&room.relay.current).is_some()
+        room.inner().relay.current.is_some()
     });
     room.stop();
 }
@@ -204,11 +206,11 @@ fn a_relay_that_stopped_is_ended_and_another_started() {
     let relays = RelayProcess::new();
     let (room, _page, _dir) = relayed_room(&relays);
     relays.stopped.store(true, Ordering::Relaxed);
-    until("the room to hear its relay stopped", || lock(&room.relay.current).as_ref().is_some_and(RoomRelay::stopped));
+    until("the room to hear its relay stopped", || room.inner().relay.current.as_ref().is_some_and(RoomRelay::stopped));
     relays.stopped.store(false, Ordering::Relaxed);
     room.tend_relay();
     assert_eq!(relays.asked("start").len(), 2);
-    assert!(lock(&room.relay.current).as_ref().is_some_and(|r| !r.stopped()));
+    assert!(room.inner().relay.current.as_ref().is_some_and(|r| !r.stopped()));
     relays.hears("stop", |_| true);
     room.stop();
 }
@@ -289,7 +291,7 @@ fn the_rooms_names_go_to_the_relay_process_as_they_change_and_to_a_relay_started
     assert_eq!(said["names"]["teams"], json!({ "red": "Reds" }));
     // Its relay stopped: the next one is told the names as it starts.
     relays.stopped.store(true, Ordering::Relaxed);
-    until("the room to hear its relay stopped", || lock(&room.relay.current).as_ref().is_some_and(RoomRelay::stopped));
+    until("the room to hear its relay stopped", || room.inner().relay.current.as_ref().is_some_and(RoomRelay::stopped));
     relays.stopped.store(false, Ordering::Relaxed);
     room.tend_relay();
     until("the names again", || relays.asked("names").len() == 2);

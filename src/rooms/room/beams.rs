@@ -92,7 +92,7 @@ impl Room {
     pub(super) fn hand_marker(&self, beams: Option<Vec<Beam>>, notes: Vec<Note>, light: Option<Light>) {
         self.marker.dirty.store(true, Ordering::Relaxed);
         if let Some(beams) = beams
-            && let Some(r) = &*lock(&self.relay.current)
+            && let Some(r) = &self.inner().relay.current
         {
             r.keep(beams);
             r.keep_notes(notes);

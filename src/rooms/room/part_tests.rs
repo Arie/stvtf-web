@@ -184,13 +184,13 @@ fn a_room_saved_before_parts_opens_on_the_latest_map() {
 fn the_relay_is_pointed_at_the_demo_of_the_rooms_load_of_the_map() {
     let (room, asked) = room_on_part_with_demo_of(0);
     let st = lock(&room.state);
-    room.want(&st, room.offer.get().unwrap(), true);
+    room.want(&st, &room.inner(), room.offer.get().unwrap(), true);
     assert_eq!(lock(&asked).last().map(|(n, _)| *n), Some(0));
     drop(st);
     room.stop();
     let (room, asked) = room_on_part_with_demo_of(2);
     let st = lock(&room.state);
-    room.want(&st, room.offer.get().unwrap(), true);
+    room.want(&st, &room.inner(), room.offer.get().unwrap(), true);
     assert_eq!(lock(&asked).last().map(|(n, _)| *n), Some(2), "cp_a again: the part's number");
     drop(st);
     room.stop();
@@ -201,7 +201,7 @@ fn the_relay_is_pointed_at_the_demo_of_the_rooms_load_of_the_map() {
 fn shows_the_first_of(room: &Room, asked: &Asked, map: &str, n: usize) {
     assert!(lock(&room.hub).has_snapshot() && lock(&room.hub).map.as_deref() == Some(map));
     let st = lock(&room.state);
-    assert!(room.want(&st, room.offer.get().unwrap(), false).is_some(), "it has a tick to give");
+    assert!(room.want(&st, &room.inner(), room.offer.get().unwrap(), false).is_some(), "it has a tick to give");
     assert_eq!(lock(asked).last().copied(), Some((n, 50)));
 }
 

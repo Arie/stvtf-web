@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::Room;
-use super::state::{Leader, on_map};
+use super::state::{Inner, Leader, on_map};
 use crate::cameras::{Change, Kept, Row, Shot, Spot};
 use crate::matches::hub::announce;
 use crate::sync::lock;
@@ -215,11 +215,12 @@ impl Room {
         };
         announce(&self.hub, "camera", &Arc::from(line.to_string()));
     }
+}
 
+impl Inner {
     /// The relay's camera: at the spot, else on the player followed.
     pub(super) fn relay_camera(&self) -> Option<stvtf::relay::Camera> {
-        let inner = self.inner();
-        let follow = inner.camera.map(|player| stvtf::relay::Camera::Follow { player });
-        inner.spot.as_ref().map(Shot::for_tf2).or(follow)
+        let follow = self.camera.map(|player| stvtf::relay::Camera::Follow { player });
+        self.spot.as_ref().map(Shot::for_tf2).or(follow)
     }
 }
