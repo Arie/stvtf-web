@@ -93,7 +93,7 @@ fn a_region_passes_changes_on_to_the_home_and_has_what_the_home_has() {
     home.change("cp_a", &placed("Later", 3)).unwrap();
     region.sync().unwrap();
     assert_eq!(names(&region, "cp_a").1.len(), 3);
-    assert_eq!(home.since(lock(&region.0.kept).version), None);
+    assert_eq!(home.since(region.0.kept.lock().version), None);
 }
 
 #[test]

@@ -14,22 +14,18 @@
 //! A room also keeps cameras of its own (`Room::change_cameras`), placed by its admins.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::app::is_name;
-use crate::files::write_atomic;
+use crate::replicated::{self, Replicated};
 use crate::report::fault;
-use crate::sync::lock;
 
 const FILE: &str = "cameras.json";
-const ASK_EVERY: Duration = Duration::from_secs(30);
-const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_NAME: usize = 24;
 const MAX_ON_MAP: usize = 32;
 const MAX_MAPS: usize = 5000;
@@ -215,15 +211,19 @@ struct Home {
     change: Told,
 }
 
-#[derive(Default)]
 struct Inner {
-    file: Option<PathBuf>,
     home: Option<Home>,
-    kept: Mutex<Kept>,
+    kept: Replicated<Kept>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Cameras(Arc<Inner>);
+
+impl Default for Cameras {
+    fn default() -> Self {
+        Self::asking(None, None)
+    }
+}
 
 /// A map's name without its version: `cp_gullywash_f9` and `cp_gullywash_final1` are
 /// `cp_gullywash`, `cp_granary_pro_rc8` is `cp_granary_pro`.
@@ -332,9 +332,8 @@ impl Cameras {
     }
 
     fn asking(dir: Option<&Path>, home: Option<Home>) -> Self {
-        let file = dir.map(|d| d.join(FILE));
-        let kept = file.as_ref().and_then(|f| serde_json::from_slice(&std::fs::read(f).ok()?).ok()).unwrap_or_default();
-        Cameras(Arc::new(Inner { file, home, kept: Mutex::new(kept) }))
+        let kept = Replicated::open(dir, FILE, |data| serde_json::from_slice(data).ok());
+        Cameras(Arc::new(Inner { home, kept }))
     }
 
     /// Keeps them the same as the home's, from a thread of its own.
@@ -343,22 +342,16 @@ impl Cameras {
             return;
         }
         let this = self.clone();
-        let run = move || {
-            loop {
-                if let Err(e) = this.sync() {
-                    tracing::warn!("{e:#}");
-                }
-                std::thread::sleep(ASK_EVERY);
+        replicated::keep_up("cameras", None, move || {
+            if let Err(e) = this.sync() {
+                tracing::warn!("{e:#}");
             }
-        };
-        if let Err(e) = std::thread::Builder::new().name("cameras".into()).spawn(run) {
-            fault("cannot start the cameras thread", &format!("cannot start the cameras thread: {e}"));
-        }
+        });
     }
 
     /// `{"map", "cameras"}` for `map`, as a page takes them.
     pub(crate) fn on(&self, map: &str) -> serde_json::Value {
-        let kept = lock(&self.0.kept);
+        let kept = self.0.kept.lock();
         serde_json::to_value(kept.on(map).unwrap_or(Found { map, cameras: &[] })).unwrap_or_default()
     }
 
@@ -366,14 +359,14 @@ impl Cameras {
     pub(crate) fn change(&self, map: &str, change: &Change) -> Result<()> {
         if let Some(home) = &self.0.home {
             // Checked on a copy here first: the page gets this error, not the one from the home.
-            lock(&self.0.kept).clone().change(map, change)?;
+            self.0.kept.lock().clone().change(map, change)?;
             (home.change)(map, change).map_err(|e| {
                 tracing::warn!("{e:#}");
                 anyhow::anyhow!("Not saved.")
             })?;
             return self.sync();
         }
-        let mut kept = lock(&self.0.kept);
+        let mut kept = self.0.kept.lock();
         kept.change(map, change)?;
         self.save(&kept);
         Ok(())
@@ -381,14 +374,14 @@ impl Cameras {
 
     /// All of them, unless they are still at `version`.
     pub(crate) fn since(&self, version: u64) -> Option<Kept> {
-        Some(lock(&self.0.kept).clone()).filter(|k| k.version != version)
+        Some(self.0.kept.lock().clone()).filter(|k| k.version != version)
     }
 
     fn sync(&self) -> Result<()> {
         let Some(home) = &self.0.home else { return Ok(()) };
-        let had = lock(&self.0.kept).version;
+        let had = self.0.kept.lock().version;
         if let Some(theirs) = (home.since)(had)? {
-            let mut kept = lock(&self.0.kept);
+            let mut kept = self.0.kept.lock();
             *kept = theirs;
             self.save(&kept);
         }
@@ -396,9 +389,7 @@ impl Cameras {
     }
 
     fn save(&self, kept: &Kept) {
-        let Some(file) = &self.0.file else { return };
-        let written = serde_json::to_vec(kept).map_err(anyhow::Error::new).and_then(|body| Ok(write_atomic(file, &body)?));
-        if let Err(e) = written {
+        if let Err(e) = self.0.kept.save(kept) {
             fault("cannot keep the cameras", &format!("cannot keep the cameras: {e:#}"));
         }
     }
@@ -406,12 +397,11 @@ impl Cameras {
 
 /// The stv.tf at `url`, asked with the bot's `key`.
 fn over_http(url: &str, key: &str) -> Home {
-    let (url, bearer) = (url.trim_end_matches('/').to_string(), format!("Bearer {key}"));
-    let agent = crate::asking::agent(TIMEOUT);
-    let (get, to, auth) = (agent.clone(), url.clone(), bearer.clone());
+    let home = Arc::new(replicated::Home::new(url, key));
+    let asks = home.clone();
     Home {
         since: Box::new(move |version| {
-            let answer = get.get(&format!("{to}/cameras?since={version}")).set("Authorization", &auth).call();
+            let answer = asks.request("GET", &format!("/cameras?since={version}")).call();
             let answer = answer.context("cannot ask for the cameras")?;
             if answer.status() == 204 {
                 return Ok(None);
@@ -420,7 +410,7 @@ fn over_http(url: &str, key: &str) -> Home {
             Ok(Some(serde_json::from_reader(std::io::Read::take(answer.into_reader(), MAX_ANSWER))?))
         }),
         change: Box::new(move |map, change| {
-            let ask = agent.post(&format!("{url}/cameras/{map}")).set("Authorization", &bearer).set("Content-Type", "application/json");
+            let ask = home.request("POST", &format!("/cameras/{map}")).set("Content-Type", "application/json");
             ask.send_string(&serde_json::to_string(change)?).context("cannot pass a camera on")?;
             Ok(())
         }),

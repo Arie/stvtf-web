@@ -15,6 +15,7 @@ mod log;
 mod maps;
 mod matches;
 mod relays;
+mod replicated;
 mod report;
 mod rooms;
 mod start;
