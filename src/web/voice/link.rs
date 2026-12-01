@@ -48,7 +48,7 @@ pub(in crate::web) fn linked(app: &App, state: &str, code: &str, began: Option<&
         }
         Ok((_, None)) => (StatusCode::CONFLICT, "No Steam on your Discord. Add it under Connections.").into_response(),
         Err(e) => {
-            tracing::info!("voice link failed: {e:#}");
+            tracing::warn!("voice link failed: {e:#}");
             (StatusCode::BAD_GATEWAY, "Discord error. Try again.").into_response()
         }
     }

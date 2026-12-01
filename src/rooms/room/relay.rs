@@ -96,7 +96,7 @@ impl Room {
                 let why = format!("{e:#}");
                 let mut failed = lock(&self.relay.failed);
                 if failed.as_ref().is_none_or(|(_, before)| *before != why) {
-                    tracing::info!("room {}: {why}", logged(&self.id));
+                    tracing::warn!("room {}: {why}", logged(&self.id));
                 }
                 *failed = Some((Instant::now(), why));
             }

@@ -346,7 +346,7 @@ impl Cameras {
         let run = move || {
             loop {
                 if let Err(e) = this.sync() {
-                    tracing::info!("{e:#}");
+                    tracing::warn!("{e:#}");
                 }
                 std::thread::sleep(ASK_EVERY);
             }
@@ -368,7 +368,7 @@ impl Cameras {
             // Checked on a copy here first: the page gets this error, not the one from the home.
             lock(&self.0.kept).clone().change(map, change)?;
             (home.change)(map, change).map_err(|e| {
-                tracing::info!("{e:#}");
+                tracing::warn!("{e:#}");
                 anyhow::anyhow!("Not saved.")
             })?;
             return self.sync();

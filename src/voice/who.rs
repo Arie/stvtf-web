@@ -223,7 +223,7 @@ impl WhoIsWho {
                 self.ask_sites(&who);
             }
             if let Err(e) = self.sync() {
-                tracing::info!("who is who not kept up: {e:#}");
+                tracing::warn!("who is who not kept up: {e:#}");
             }
             if said.recv_timeout(ASK_EVERY) == Err(RecvTimeoutError::Disconnected) {
                 return;
@@ -342,7 +342,7 @@ impl WhoIsWho {
                 Ok(None) => {}
                 Err(e) => {
                     all_said = false;
-                    tracing::info!("{} not asked who a Discord user is: {e:#}", site.name);
+                    tracing::warn!("{} not asked who a Discord user is: {e:#}", site.name);
                 }
             }
         }

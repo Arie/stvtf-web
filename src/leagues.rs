@@ -119,7 +119,7 @@ impl Site {
                         kept.insert(*a, (now, known.cloned()));
                     }
                 }
-                Err(e) => tracing::info!("{e:#}"),
+                Err(e) => tracing::warn!("{e:#}"),
             }
         }
         let kept = lock(&self.kept);
