@@ -33,9 +33,11 @@ pub(super) fn on_map(v: f64) -> bool {
 pub(crate) struct Room {
     pub(crate) id: String,
     pub(crate) hub: SharedHub,
-    /// What pages and the relay change: taken after `state` when both are, never before.
+    /// Everything but playback. Taken after `state` when both are held, never before, and not
+    /// held while a file is read or a relay started.
     pub(crate) inner: Mutex<Inner>,
     pub(super) recording: Arc<Recording>,
+    /// Playback: the player holds it while it plays (seeks included) and waits on `wake`.
     pub(super) state: Mutex<State>,
     pub(super) wake: Condvar,
     /// Where its relay would play from, if it can have one.
@@ -47,7 +49,8 @@ pub(crate) struct Room {
     pub(super) relayed: Mutex<Vec<stvtf::relay::VoiceIn>>,
 }
 
-/// A room's state other than playback, under one lock.
+/// A room's state other than playback: who is in it, the view, its relay and what its admins
+/// kept.
 pub(crate) struct Inner {
     pub(super) people: People,
     /// Its pages, overlays included.
