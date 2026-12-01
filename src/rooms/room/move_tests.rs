@@ -1,6 +1,5 @@
 //! A room going on to another map: by an admin, or by itself when it follows live.
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use serde_json::Value;
 
@@ -35,7 +34,7 @@ pub(super) fn live_on(map: &str) -> Arc<Recording> {
 pub(super) fn live_room_at_live_on(map: &str) -> (Arc<Room>, Arc<Recording>) {
     let rec = live_on(map);
     let room = Room::start("r".into(), "me", rec.clone());
-    room.viewers.fetch_add(1, Ordering::Relaxed);
+    room.inner().viewers += 1;
     until("the room at live", || {
         let st = lock(&room.state);
         st.seek.is_none() && st.at >= rec.length()
@@ -166,7 +165,7 @@ fn behind_live_plays_to_the_end_and_stays(room: &Room, rec: &Recording) {
     new_map_with_play(rec, "cp_b");
     assert!(!decided(room, 0), "10 s behind is not at live");
     room.control(&Control { speed: Some(4.0), ..Control::default() }).unwrap();
-    room.viewers.fetch_add(1, Ordering::Relaxed);
+    room.inner().viewers += 1;
     let last = rec.part(0).unwrap().last;
     until("the end", || playback(room)["at"].as_u64() == Some(last));
     a_pass(room);
@@ -177,7 +176,7 @@ fn behind_live_plays_to_the_end_and_stays(room: &Room, rec: &Recording) {
 #[test]
 fn a_room_behind_live_when_its_map_ended_stays() {
     let (room, rec) = live_room_at_live_on("cp_a");
-    room.viewers.fetch_sub(1, Ordering::Relaxed);
+    room.inner().viewers -= 1;
     play_on(&rec, 10_000);
     room.control(&Control { seek: Some(200), ..Control::default() }).unwrap();
     settle(&room);
@@ -253,7 +252,7 @@ fn restarted_in_the_break(touch: Option<Touch>) -> usize {
     let saved = serde_json::to_string(&room.saved()).unwrap();
     room.stop();
     let again = Room::restore("r".into(), serde_json::from_str(&saved).unwrap(), rec.clone());
-    again.viewers.fetch_add(1, Ordering::Relaxed);
+    again.inner().viewers += 1;
     settle(&again);
     push_snapshot(&rec, 50);
     let map = looked(&again);

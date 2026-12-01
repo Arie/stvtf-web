@@ -258,7 +258,7 @@ impl Room {
                 (clock, caught_up) = (None, false);
                 continue;
             };
-            if st.paused || (self.viewers.load(Ordering::Relaxed) == 0 && self.relay_clients() == 0) {
+            if st.paused || !self.watched() {
                 st = self.sleep(st, IDLE_POLL);
                 clock = None;
                 continue;
@@ -390,6 +390,12 @@ impl Room {
             self.announce_now(&st, announced);
         }
         st
+    }
+
+    /// Whether anyone watches: on a page, or in TF2.
+    fn watched(&self) -> bool {
+        let viewers = self.inner().viewers;
+        viewers > 0 || self.relay_clients() > 0
     }
 
     pub(super) fn sleep<'a>(&self, st: MutexGuard<'a, State>, d: Duration) -> MutexGuard<'a, State> {

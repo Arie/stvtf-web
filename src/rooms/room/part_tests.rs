@@ -1,6 +1,5 @@
 //! A room on one map of its match.
 use std::fmt::Write as _;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,7 +38,7 @@ pub(super) fn settle(room: &Room) {
         let st = lock(&room.state);
         let (start, end) = room.reach(&st);
         let end = end.unwrap_or_else(|| room.recording.length());
-        st.seek.is_none() && st.at >= start && (room.viewers.load(Ordering::Relaxed) == 0 || st.at >= end)
+        st.seek.is_none() && st.at >= start && (room.inner().viewers == 0 || st.at >= end)
     });
 }
 
@@ -65,7 +64,7 @@ pub(super) fn live_room_then_new_map() -> (Arc<Room>, Arc<Recording>, u64) {
     push(&rec, &stalemate(), 2000);
     let room = Room::start("r".into(), "me", rec.clone());
     // Someone watches, without a page to drop.
-    room.viewers.fetch_add(1, Ordering::Relaxed);
+    room.inner().viewers += 1;
     push(&rec, &server("cp_b"), 2500);
     push(&rec, &snapshot(50, None, Vec::new()), 3000);
     until("the room to see its map over", || lock(&room.state).over == Some(0));

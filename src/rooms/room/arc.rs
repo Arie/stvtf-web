@@ -9,7 +9,6 @@ use stvtf::relay::Beam;
 use super::Room;
 use super::beams::{HEAD, HEAD_ANGLE, beam, hex};
 use super::drawing::Kept;
-use crate::sync::lock;
 
 /// Two clicks closer than this are no jump.
 const MIN_JUMP: f64 = 16.0;
@@ -35,7 +34,7 @@ impl Room {
             bail!("Too short for a jump.");
         }
         let points = jump(from, to);
-        let by = lock(&self.people).id(guest);
+        let by = self.id_of(guest);
         let ink = hex(self.ink_now(by));
         self.change_marker(|marker| {
             let stroke = ARC_IDS | marker.iter().filter(|k| k.arc.is_some()).count() as u32;

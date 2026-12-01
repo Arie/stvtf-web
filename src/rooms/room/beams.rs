@@ -130,7 +130,7 @@ impl Room {
 
     /// The ink of person `by` now: the one they picked, or the one the pages give their number.
     pub(super) fn ink_now(&self, by: u32) -> [u8; 3] {
-        lock(&self.people).ink_of(by).and_then(rgb).unwrap_or(INKS[(by.max(1) as usize - 1) % INKS.len()])
+        self.inner().people.ink_of(by).and_then(rgb).unwrap_or(INKS[(by.max(1) as usize - 1) % INKS.len()])
     }
 }
 

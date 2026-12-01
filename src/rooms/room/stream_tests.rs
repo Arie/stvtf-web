@@ -1,7 +1,6 @@
 //! Rooms through map changes as a real server sends them (the recording's `Stream`, at
 //! `tv_delay 90`): whether a room goes on with the match is decided where the map ends.
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -65,7 +64,7 @@ fn a_room_at_live_through_a_stream_that_never_stops_goes_on_with_the_match() {
     s.signon(0.0, "cp_a");
     s.play(50, 2);
     let room = Room::start("r".into(), "me", rec.clone());
-    room.viewers.fetch_add(1, Ordering::Relaxed);
+    room.inner().viewers += 1;
     at_live(&room);
     // Frames 15 to 50 ms apart as they come, for 3 s; someone draws midway.
     let (started, from) = (Instant::now(), s.s);
@@ -128,7 +127,7 @@ fn a_room_plays_nothing_of_its_maps_tail_and_moves_after_the_frozen_frame_once_t
     let mut s = Stream { r: &rec, s: 0.0 };
     viaduct(&mut s);
     let room = Room::start("r".into(), "me", rec.clone());
-    room.viewers.fetch_add(1, Ordering::Relaxed);
+    room.inner().viewers += 1;
     at_live(&room);
     let mut page = subscribe(&room.hub, false);
     let _joined: Vec<_> = page.try_iter().collect();
@@ -155,7 +154,7 @@ fn with_one_signon_a_room_waits_out_the_frozen_frame_and_goes_on_once_there_is_p
     let mut s = Stream { r: &rec, s: 0.0 };
     viaduct(&mut s);
     let room = Room::start("r".into(), "me", rec.clone());
-    room.viewers.fetch_add(1, Ordering::Relaxed);
+    room.inner().viewers += 1;
     at_live(&room);
     let mut page = subscribe(&room.hub, false);
     let _joined: Vec<_> = page.try_iter().collect();

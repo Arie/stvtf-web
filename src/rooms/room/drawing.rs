@@ -74,7 +74,7 @@ impl Room {
         if !d.points.iter().all(|&[x, y, t]| on_map(x) && on_map(y) && (0.0..=MAX_STROKE_MS).contains(&t)) {
             bail!("cannot draw points off the map or out of the stroke's time");
         }
-        let by = lock(&self.people).id(guest);
+        let by = self.id_of(guest);
         let mut line = serde_json::to_value(d)?;
         line["type"] = "draw".into();
         line["by"] = by.into();
@@ -129,7 +129,7 @@ impl Room {
 
     /// Admin `guest` wipes the marker.
     pub(crate) fn clear(&self, guest: &str) {
-        let by = lock(&self.people).id(guest);
+        let by = self.id_of(guest);
         let line = serde_json::json!({ "type": "clear", "by": by }).to_string().into();
         let mut all = lock(&self.marker.strokes);
         all.remove(&self.marker.load.load(Ordering::Relaxed));

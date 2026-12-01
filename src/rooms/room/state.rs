@@ -1,8 +1,8 @@
 //! A room: what it plays, who is in it, and what they draw and say.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -34,7 +34,8 @@ pub(super) fn on_map(v: f64) -> bool {
 pub(crate) struct Room {
     pub(crate) id: String,
     pub(crate) hub: SharedHub,
-    pub(super) people: Mutex<People>,
+    /// What pages and the relay change: taken after `state` when both are, never before.
+    pub(crate) inner: Mutex<Inner>,
     /// The admin who leads the view, their page and the kind of view, once an admin chose one.
     pub(super) leader: Mutex<Option<Leader>>,
     /// The latest view line, to save.
@@ -44,8 +45,6 @@ pub(crate) struct Room {
     pub(super) recording: Arc<Recording>,
     pub(super) state: Mutex<State>,
     pub(super) wake: Condvar,
-    pub(super) viewers: AtomicUsize,
-    pub(crate) idle_since: Mutex<Option<Instant>>,
     /// Where its relay would play from, if it can have one.
     pub(super) offer: OnceLock<Offer>,
     /// Where the maps' geometry is kept: the floors arcs and the relay's strokes are laid on.
@@ -67,6 +66,14 @@ pub(crate) struct Room {
     /// The voice handed to its relay, whether it has one or not.
     #[cfg(test)]
     pub(super) relayed: Mutex<Vec<stvtf::relay::VoiceIn>>,
+}
+
+/// A room's state other than playback, under one lock.
+pub(crate) struct Inner {
+    pub(super) people: People,
+    /// Its pages, overlays included.
+    pub(super) viewers: usize,
+    pub(crate) idle_since: Option<Instant>,
 }
 
 /// A room's relay, while the room is open and someone has been on a page of it, and what was
@@ -168,12 +175,14 @@ pub(crate) struct Watching(Arc<Room>, Option<String>);
 
 impl Drop for Watching {
     fn drop(&mut self) {
+        let mut inner = self.0.inner();
         if let Some(guest) = &self.1 {
-            lock(&self.0.people).leave(guest);
-            self.0.announce_people();
+            inner.people.leave(guest);
+            self.0.announce_people(&inner.people);
         }
-        if self.0.viewers.fetch_sub(1, Ordering::Relaxed) == 1 {
-            *lock(&self.0.idle_since) = Some(Instant::now());
+        inner.viewers -= 1;
+        if inner.viewers == 0 {
+            inner.idle_since = Some(Instant::now());
         }
     }
 }
@@ -239,7 +248,7 @@ impl Room {
         }
         *lock(&room.marker.strokes) = markers;
         announce(&room.hub, "marker", &kept_line(&room.current_marker()));
-        room.announce_people();
+        room.announce_people(&room.inner().people);
         room
     }
 
@@ -255,15 +264,13 @@ impl Room {
         let room = Arc::new(Room {
             id,
             hub: SharedHub::default(),
-            people: Mutex::new(people),
+            inner: Mutex::new(Inner { people, viewers: 0, idle_since: Some(Instant::now()) }),
             leader: Mutex::new(leader),
             view: Mutex::new(view),
             before_follow: Mutex::new(None),
             recording,
             state: Mutex::new(state),
             wake: Condvar::new(),
-            viewers: AtomicUsize::new(0),
-            idle_since: Mutex::new(Some(Instant::now())),
             offer: OnceLock::new(),
             maps: OnceLock::new(),
             relay: RelayState::default(),
@@ -292,7 +299,7 @@ impl Room {
             paused: st.paused,
             speed: st.speed,
             at: st.seek.unwrap_or(st.at),
-            people: lock(&self.people).clone(),
+            people: self.inner().people.clone(),
             leader: lock(&self.leader).clone(),
             view: lock(&self.view).as_deref().map(str::to_string),
             marker: Vec::new(),
@@ -308,54 +315,72 @@ impl Room {
         }
     }
 
+    pub(super) fn inner(&self) -> MutexGuard<'_, Inner> {
+        lock(&self.inner)
+    }
+
     pub(crate) fn is_admin(&self, guest: &str) -> bool {
-        lock(&self.people).is_admin(guest)
+        self.inner().people.is_admin(guest)
     }
 
     /// The number pages know `guest` by, and whether they are an admin.
     pub(crate) fn me(&self, guest: &str) -> (u32, bool) {
-        let mut people = lock(&self.people);
+        let people = &mut self.inner().people;
         (people.id(guest), people.is_admin(guest))
     }
 
+    /// `guest`'s number, given one if they have none.
+    pub(super) fn id_of(&self, guest: &str) -> u32 {
+        self.inner().people.id(guest)
+    }
+
     pub(crate) fn rename(&self, guest: &str, name: &str) {
-        lock(&self.people).rename(guest, name);
-        self.announce_people();
+        let people = &mut self.inner().people;
+        people.rename(guest, name);
+        self.announce_people(people);
     }
 
     /// `guest` makes themselves an admin, as a streamer of the site's may.
     pub(crate) fn make_admin(&self, guest: &str) {
-        lock(&self.people).make_admin(guest);
-        self.announce_people();
+        let people = &mut self.inner().people;
+        people.make_admin(guest);
+        self.announce_people(people);
     }
 
     pub(crate) fn set_ink(&self, guest: &str, ink: &str) -> Result<()> {
-        lock(&self.people).set_ink(guest, ink)?;
-        self.announce_people();
+        let people = &mut self.inner().people;
+        people.set_ink(guest, ink)?;
+        self.announce_people(people);
         Ok(())
     }
 
     pub(crate) fn set_admin(&self, by: &str, id: u32, admin: bool) -> Result<()> {
-        lock(&self.people).set_admin(by, id, admin)?;
-        self.announce_people();
+        let people = &mut self.inner().people;
+        people.set_admin(by, id, admin)?;
+        self.announce_people(people);
         Ok(())
     }
 
-    pub(super) fn announce_people(&self) {
-        let line = serde_json::json!({ "type": "people", "people": lock(&self.people).shown() });
+    /// Tells the pages who is in the room, under the lock that changed it.
+    pub(super) fn announce_people(&self, people: &People) {
+        let line = serde_json::json!({ "type": "people", "people": people.shown() });
         announce(&self.hub, "people", &line.to_string().into());
     }
 
     /// A page of `guest`'s, called `name` if it says (or `site` when they signed in there),
     /// joins; an overlay is not listed.
     pub(crate) fn join(self: &Arc<Self>, guest: &str, name: Option<&str>, site: Option<&str>, listed: bool) -> Watching {
-        self.viewers.fetch_add(1, Ordering::Relaxed);
-        *lock(&self.idle_since) = None;
+        {
+            let mut inner = self.inner();
+            inner.viewers += 1;
+            inner.idle_since = None;
+        }
         if listed {
             // A page, not an overlay: an overlay alone needs no TF2 address.
             self.ensure_relay();
-            lock(&self.people).join(guest, name, site);
-            self.announce_people();
+            let people = &mut self.inner().people;
+            people.join(guest, name, site);
+            self.announce_people(people);
         }
         Watching(self.clone(), listed.then(|| guest.to_string()))
     }
@@ -365,7 +390,7 @@ impl Room {
         if self.relay_clients() > 0 {
             return None;
         }
-        lock(&self.idle_since).map(|t| t.elapsed())
+        self.inner().idle_since.map(|t| t.elapsed())
     }
 
     /// The timeline's marks, those of its map, from the `from`th of the match on, and how many
@@ -376,7 +401,7 @@ impl Room {
     }
 
     pub(crate) fn owned_by(&self, guest: &str) -> bool {
-        lock(&self.people).is_owner(guest)
+        self.inner().people.is_owner(guest)
     }
 
     pub(crate) fn stop(&self) {

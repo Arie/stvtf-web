@@ -8,7 +8,6 @@ use stvtf::relay::Note;
 use super::Room;
 use super::beams::hex;
 use super::drawing::Kept;
-use crate::sync::lock;
 
 /// The most characters a note says.
 const MAX_TEXT: usize = 40;
@@ -58,7 +57,7 @@ impl Room {
             (None, Some(_)) => None,
             _ => bail!("A spot or a player, one of them."),
         };
-        let by = lock(&self.people).id(guest);
+        let by = self.id_of(guest);
         let ink = hex(self.ink_now(by));
         let label = Label { text: text.to_string(), player: n.player };
         self.change_marker(|marker| {

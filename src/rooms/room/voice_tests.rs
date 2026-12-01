@@ -1,6 +1,5 @@
 //! A room waiting at the end of its map hears the voice said in the gap, as it is said.
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use base64::Engine;
 use serde_json::Value;
@@ -126,7 +125,7 @@ fn a_room_waiting_hears_the_gap_past_the_next_maps_frozen_frame_until_it_plays()
     let mut s = Stream { r: &rec, s: 0.0 };
     viaduct(&mut s);
     let room = Room::start("r".into(), "me", rec.clone());
-    room.viewers.fetch_add(1, Ordering::Relaxed);
+    room.inner().viewers += 1;
     at_live(&room);
     // `fixed_change`, the frozen frame apart from the play.
     s.status(1.0, "changelevel");

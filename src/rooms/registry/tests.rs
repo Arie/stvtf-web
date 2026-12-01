@@ -186,7 +186,7 @@ fn one_person_s_third_room_ends_their_oldest_unwatched_and_fourth_playback_their
     let _in_b = b.join("me", None, None, true);
     assert!(open("ip:192.0.2.9").err().unwrap().to_string().contains("close one first"), "both just opened");
     assert!(open("steam:7").is_ok(), "someone else");
-    *lock(&a.idle_since) = Some(Instant::now().checked_sub(crate::matches::sessions::MAKES_ROOM).unwrap());
+    lock(&a.inner).idle_since = Some(Instant::now().checked_sub(crate::matches::sessions::MAKES_ROOM).unwrap());
     let c = open("ip:192.0.2.9").unwrap();
     assert!(rooms.get(&a.id, &sessions).is_none(), "the unwatched one went");
     assert!(rooms.get(&b.id, &sessions).is_some() && rooms.get(&c.id, &sessions).is_some());

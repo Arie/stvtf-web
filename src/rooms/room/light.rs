@@ -9,7 +9,6 @@ use stvtf::relay::Light;
 use super::Room;
 use super::beams::{hex, rgb};
 use super::drawing::Kept;
-use crate::sync::lock;
 
 /// How far the light reaches in TF2 and how fast it falls off (as the user picked there), and how
 /// far above the floor it is.
@@ -33,7 +32,7 @@ impl Room {
         let Some(ground) = self.ground() else { bail!("The map is not ready yet.") };
         let [x, y] = l.at;
         let Some(z) = ground.top(x, y) else { bail!("Pick a spot on a floor.") };
-        let by = lock(&self.people).id(guest);
+        let by = self.id_of(guest);
         let ink = hex(self.ink_now(by));
         self.change_marker(|marker| {
             marker.retain(|k| k.light.is_none());

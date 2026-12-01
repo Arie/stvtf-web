@@ -97,7 +97,7 @@ impl Room {
         if post.page.len() > MAX_PAGE {
             bail!("cannot take a page name over {MAX_PAGE} bytes");
         }
-        let by = lock(&self.people).id(guest);
+        let by = self.id_of(guest);
         let mut leader = lock(&self.leader);
         let kind = view.kind();
         if !post.take && leader.as_ref().is_none_or(|l| l.kind != kind) {

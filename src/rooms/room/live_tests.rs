@@ -1,6 +1,5 @@
 //! A room at live keeps up with its recording: through a file read on in steps while a deploy's
 //! next process picks the match up, and where the room is picked up itself.
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -39,7 +38,7 @@ fn a_room_at_live_is_at_live_while_its_recording_catches_up_with_its_file_and_af
     let mut read = rec.read_on(&lock(&file)).unwrap();
     rec.set_catching_up(true);
     let room = Room::start("r".into(), "me", rec.clone());
-    room.viewers.fetch_add(1, Ordering::Relaxed);
+    room.inner().viewers += 1;
     at_live(&room);
     let mut step = |ms| {
         plays_on(&old, ms);
@@ -71,7 +70,7 @@ fn a_room_saved_at_live_is_at_live_where_it_is_picked_up_and_one_moved_is_where_
     // The match went on before the next process picked the room up.
     plays_on(&rec, 5000);
     let again = Room::restore("r".into(), live, rec.clone());
-    again.viewers.fetch_add(1, Ordering::Relaxed);
+    again.inner().viewers += 1;
     let picked_up = Instant::now();
     at_live(&again);
     assert!(picked_up.elapsed() < Duration::from_secs(1), "{:?}", picked_up.elapsed());

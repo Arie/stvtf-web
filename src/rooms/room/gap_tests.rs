@@ -1,6 +1,5 @@
 //! A room while the server changes map: the map just played stays showing.
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use serde_json::Value;
 
@@ -120,7 +119,7 @@ fn a_room_opened_in_the_gap_is_on_the_map_just_played() {
     let rec = live_on("cp_a");
     push_changing(&rec);
     let room = Room::start("r".into(), "me", rec.clone());
-    room.viewers.fetch_add(1, Ordering::Relaxed);
+    room.inner().viewers += 1;
     settle(&room);
     let p = playback(&room);
     assert_eq!((p["load"].as_u64(), p["over"].as_bool()), (Some(0), Some(true)));
@@ -186,7 +185,7 @@ fn stvtf_output_saved_as_the_server_changed_map_ends_as_one_without_it() {
     }
     let rec = Arc::new(Recording::read(lines.as_bytes(), "test").unwrap());
     let room = Room::start("r".into(), "me", rec.clone());
-    room.viewers.fetch_add(1, Ordering::Relaxed);
+    room.inner().viewers += 1;
     until("the room to pause at the end", || playback(&room)["paused"] == true);
     let p = playback(&room);
     assert_eq!((p["load"].as_u64(), p["over"].as_bool(), p["live"].as_bool()), (Some(0), Some(false), Some(false)));

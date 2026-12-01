@@ -9,7 +9,6 @@ use stvtf::relay::Beam;
 use super::Room;
 use super::beams::{beam, hex};
 use super::drawing::Kept;
-use crate::sync::lock;
 
 /// The ring's radius, and its fence's height above the floor ring (as the user picked in TF2).
 const RADIUS: f64 = 38.0;
@@ -35,7 +34,7 @@ impl Room {
         let Some(ground) = self.ground() else { bail!("The map is not ready yet.") };
         let [x, y] = c.at;
         let Some(z) = ground.top(x, y) else { bail!("Pick a spot on a floor.") };
-        let by = lock(&self.people).id(guest);
+        let by = self.id_of(guest);
         let ink = hex(self.ink_now(by));
         self.change_marker(|marker| {
             let stroke = CIRCLE_IDS | marker.iter().filter(|k| k.circle.is_some()).count() as u32;
