@@ -82,7 +82,7 @@ pub(crate) struct Leagues(Vec<Site>);
 /// The site at `home` (as a stv.tf's `--home`), asked with tokens sealed with `keys`.
 pub(crate) fn site(home: &str, keys: Arc<Keys>) -> Site {
     let url = format!("{}/league_players", home.trim_end_matches('/'));
-    let agent = ureq::AgentBuilder::new().timeout(TIMEOUT).redirects(0).build();
+    let agent = crate::asking::agent(TIMEOUT);
     Site::asking(Box::new(move |steam_uids| {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let bearer = format!("Bearer {}", keys.league_token(now));

@@ -17,7 +17,7 @@ use crate::web::token::Keys;
 pub(crate) fn site(home: &str, keys: Arc<Keys>) -> Site {
     let url = format!("{}/discord_links/", home.trim_end_matches('/'));
     let name = home.split("://").last().unwrap_or(home).split('/').next().unwrap_or_default().to_string();
-    let agent = ureq::AgentBuilder::new().timeout(TIMEOUT).redirects(0).build();
+    let agent = crate::asking::agent(TIMEOUT);
     let ask = move |discord: &str| {
         let bearer = format!("Bearer {}", keys.link_token(discord, crate::web::answer::unix_now()));
         match agent.get(&format!("{url}{discord}")).set("Authorization", &bearer).call() {

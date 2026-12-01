@@ -180,7 +180,7 @@ fn read(file: &Path) -> Option<WhoList> {
 /// Asks the stv.tf at `url` with the bot's `key`.
 fn over_http(url: &str, key: &str) -> HomeClient {
     let (url, bearer) = (url.trim_end_matches('/').to_string(), format!("Bearer {key}"));
-    let agent = ureq::AgentBuilder::new().timeout(TIMEOUT).redirects(0).build();
+    let agent = crate::asking::agent(TIMEOUT);
     Box::new(move |method, path, body| {
         let ask = agent.request(method, &format!("{url}{path}")).set("Authorization", &bearer);
         let answer = match body {

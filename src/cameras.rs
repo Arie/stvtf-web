@@ -407,7 +407,7 @@ impl Cameras {
 /// The stv.tf at `url`, asked with the bot's `key`.
 fn over_http(url: &str, key: &str) -> Home {
     let (url, bearer) = (url.trim_end_matches('/').to_string(), format!("Bearer {key}"));
-    let agent = ureq::AgentBuilder::new().timeout(TIMEOUT).redirects(0).build();
+    let agent = crate::asking::agent(TIMEOUT);
     let (get, to, auth) = (agent.clone(), url.clone(), bearer.clone());
     Home {
         since: Box::new(move |version| {

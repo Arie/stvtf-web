@@ -5,6 +5,7 @@
 //! Map geometry comes from the map's BSP on fastdl.
 
 mod app;
+mod asking;
 mod cameras;
 mod cli;
 mod files;
