@@ -719,7 +719,9 @@ test("a viewer of a match page goes back on their own", async () => {
   });
   await page.mouse.click(box[0] + box[2] * 0.1, box[1] + 20);
   await until(page, () => document.getElementById("status").textContent === "replay");
-  await page.waitForTimeout(500);
+  // Its own stream opens once the rewind is answered: waited for, as a slow machine takes longer.
+  const end = Date.now() + WAIT;
+  while (!streams.some(s => s.startsWith("/r/")) && Date.now() < end) await page.waitForTimeout(50);
   assert.ok(
     streams.some(s => s.startsWith("/r/")),
     streams.join(" "),
