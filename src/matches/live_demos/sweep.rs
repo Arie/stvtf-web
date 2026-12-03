@@ -11,7 +11,7 @@ use crate::matches::sessions::{LIVE_PREFIX, age};
 pub(super) const KEPT_PREFIX: &str = "kept-";
 
 /// Drops kept demos (and their voice) older than `max_age`, then the oldest until what is left
-/// fits in `budget` bytes.
+/// fits in `budget` bytes; and what says whose a match's comms are, once it has no demo left.
 pub(crate) fn sweep_kept(dir: &Path, max_age: Duration, budget: u64) {
     let now = SystemTime::now();
     let mut kept: Vec<(SystemTime, u64, PathBuf)> = std::fs::read_dir(dir)
@@ -43,6 +43,7 @@ pub(crate) fn sweep_kept(dir: &Path, max_age: Duration, budget: u64) {
             let _ = std::fs::remove_file(path);
         }
     }
+    super::about::sweep_abouts(dir);
 }
 
 /// The match a live match's demo, or the voice kept beside one, is of: `live-<match>-….dem`
@@ -80,14 +81,17 @@ pub(super) fn kept_name(path: &Path) -> Option<PathBuf> {
 }
 
 /// A demo no room can be on any more: kept for downloading under a `kept-` name if anything was
-/// said in it, else gone.
-pub(super) fn drop_or_keep(path: &Path) {
+/// said in it (true), else gone.
+pub(super) fn drop_or_keep(path: &Path) -> bool {
     if !has_voice(path) {
         let _ = std::fs::remove_file(voice_of(path));
         let _ = std::fs::remove_file(path);
-    } else if let Some(kept) = kept_name(path)
+        return false;
+    }
+    if let Some(kept) = kept_name(path)
         && std::fs::rename(path, &kept).is_ok()
     {
         let _ = std::fs::rename(voice_of(path), voice_of(&kept));
     }
+    true
 }

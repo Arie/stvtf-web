@@ -40,5 +40,6 @@ pub(super) fn demostf_link(line: &str) -> Option<u64> {
 /// The front page, with `error` if any.
 pub(super) fn landing(v: &super::asked::Visit, sessions: &Sessions, error: &str) -> Response {
     let signed = v.app.keys.is_none() || v.who.user.is_some();
-    super::pages::front(&v.app, signed, error, super::mine::mine(v, sessions))
+    // Signed in, or where nobody signs in, there are recordings to list (see `kept`).
+    super::pages::front(&v.app, signed, error, super::mine::mine(v, sessions), signed)
 }

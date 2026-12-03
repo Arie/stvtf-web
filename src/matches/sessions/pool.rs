@@ -321,7 +321,7 @@ impl Sessions {
         resume: bool,
     ) -> Arc<Session> {
         let s = Arc::new(Session::new(id, hub, server, password, owner, false));
-        let demos = self.store.as_ref().filter(|_| self.demos).map(|store| LiveDemos::new(&store.dir, &s.id));
+        let demos = self.store.as_ref().filter(|_| self.demos).map(|store| LiveDemos::started_by(&store.dir, &s.id, s.owner.clone()));
         if let Some(d) = &demos {
             let _ = s.demos.set(d.clone());
         }

@@ -14,13 +14,15 @@
 //! [`downloads()`](self::downloads::downloads), [`build`],
 //! [`sweep_kept`]. Till then it is downloaded under its `live-` name.
 
+mod about;
 mod comms;
 mod downloads;
 mod store;
 mod sweep;
 
+pub(crate) use self::about::{About, abouts, catch_up};
 pub(crate) use self::comms::{By, Spoken, build, comms_key, pick, picks, voices_in};
-pub(crate) use self::downloads::downloads;
+pub(crate) use self::downloads::{Download, downloads, downloads_by_match};
 pub(crate) use self::store::LiveDemos;
 pub(crate) use self::sweep::{is_live_demo, sweep_kept, sweep_live};
 

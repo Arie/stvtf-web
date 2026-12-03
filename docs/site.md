@@ -59,6 +59,22 @@ the bytes there are, when that is not where it goes on: a part whose answer was 
 added twice); `POST /upload/<id>` `{"name"}` gives `{"page"}`. One not finished within the hour
 is dropped.
 
+## Matches with comms
+
+`GET /comms` (Recordings, in the front page's menu for whoever is signed in) lists the matches
+whose [demos with comms](rooms.md#maps) are kept, the latest first, 50 a page (`?page=N`, from
+0), each with its day, its maps and the names of those in it, linking to its page (`/w/<id>/`),
+which lists the demos while they are kept.
+
+Someone signed in is listed the matches they started, and no others. A match nobody is known to
+have started (kept before that was written down) is listed for those who talked in it (a voice
+that was no player's counts once it is said whose it is). The others who played in a match are
+never listed it, as the comms may be the other team's. The site's streamers are listed every
+match; where nobody signs in, so is anyone.
+`?q=` looks among them for a name or a map (any part, any case), or for a player who started
+it, played in it or talked in it, by Steam id as people write them (`[U:1:N]`, `STEAM_0:Y:Z`,
+the 64-bit number, a profile link).
+
 ## Sign-in
 
 From a room ("Sign in with serveme"): `/signin?return=PATH` → the site's

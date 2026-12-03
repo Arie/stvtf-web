@@ -28,6 +28,14 @@ pub(super) fn live_ids(matches: &Matches) -> std::collections::HashSet<String> {
     sessions.recorded()
 }
 
+/// See [`catch_up`](super::matches::live_demos::catch_up): on its own thread.
+fn catch_up_comms(sessions: &Sessions) {
+    if let Some(store) = &sessions.store {
+        let dir = store.dir.clone();
+        std::thread::spawn(move || super::matches::live_demos::catch_up(&dir));
+    }
+}
+
 /// What a process told to stop does before it exits.
 pub(super) fn stop_cleanly(app: &App, sessions: &Sessions) {
     // Done first, so that what is saved is the state at the stop; the rooms play on meanwhile.
@@ -45,6 +53,7 @@ pub(super) fn stop_cleanly(app: &App, sessions: &Sessions) {
 pub(super) fn keep_house(app: Arc<App>, stop: &'static AtomicBool) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let Matches::Many(sessions) = &app.matches else { return };
+        catch_up_comms(sessions);
         for round in 0u64.. {
             if stop.load(Ordering::Relaxed) {
                 stop_cleanly(&app, sessions);

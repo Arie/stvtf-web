@@ -33,6 +33,8 @@ pub(super) struct Front<'a> {
     max: u64,
     error: &'a str,
     yours: Vec<Yours>,
+    /// Whether the visitor has recordings to list: the menu links to them.
+    recordings: bool,
 }
 
 /// Something of the visitor's: a demo, a match or a room, and its page.
@@ -81,6 +83,28 @@ pub(super) struct Kept {
     pub(super) written: Option<SystemTime>,
 }
 
+/// A match in the list of those with comms: its page, the day it was played, its maps, and the
+/// names of those in it.
+pub(super) struct Listed {
+    pub(super) page: String,
+    pub(super) day: String,
+    pub(super) maps: String,
+    pub(super) names: String,
+}
+
+/// Every match with comms, a page of them: what was looked for, and where the pages before and
+/// after are (empty for none).
+#[derive(Template)]
+#[template(path = "comms.html")]
+struct Comms<'a> {
+    base: &'a str,
+    version: &'static str,
+    q: &'a str,
+    matches: &'a [Listed],
+    newer: &'a str,
+    older: &'a str,
+}
+
 /// A match that is gone, with its demos to download.
 #[derive(Template)]
 #[template(path = "gone.html")]
@@ -108,9 +132,13 @@ pub(super) fn viewer(app: &App) -> Response {
     page(&Viewer { base: &app.base, version: app_version(), modules: super::assets::page_modules() })
 }
 
-pub(super) fn front(app: &App, signed: bool, error: &str, yours: Vec<Yours>) -> Response {
+pub(super) fn front(app: &App, signed: bool, error: &str, yours: Vec<Yours>, recordings: bool) -> Response {
     let (keyed, max) = (app.admin_key.is_some(), super::upload::MAX_DEMO >> 20);
-    page(&Front { base: &app.base, version: app_version(), signed, keyed, max, error, yours })
+    page(&Front { base: &app.base, version: app_version(), signed, keyed, max, error, yours, recordings })
+}
+
+pub(super) fn comms(app: &App, q: &str, matches: &[Listed], newer: &str, older: &str) -> Response {
+    page(&Comms { base: &app.base, version: app_version(), q, matches, newer, older })
 }
 
 pub(super) fn bots(app: &App) -> Response {
@@ -134,7 +162,7 @@ pub(super) fn gone(app: &App, demos: &[Kept]) -> Response {
 }
 
 /// A day as a page says it, in UTC: `24 Nov`.
-fn day(at: SystemTime) -> String {
+pub(super) fn day(at: SystemTime) -> String {
     let at = cookie::time::OffsetDateTime::from(at);
     let month = at.month().to_string();
     format!("{} {}", at.day(), &month[..3])

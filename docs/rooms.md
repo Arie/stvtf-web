@@ -132,6 +132,15 @@ speed with it.
     played, how long each map is and the day they go.
     Built, each speaker's speech is put back to back, which closes the small gaps in the
     recording. Pauses stay: after Discord's silence frame, or over 300 ms.
+  - Whose a match's comms are is kept beside them, as `kept-<match>.json`: who started it
+    (`owner`, a 64-bit Steam id), who played in it (`players`: account and name) and who talked
+    in it (`speakers`: a player's account, or who a voice is where it talks and its name there).
+    Written at the first word said, again as a player joins or someone else talks, and as a demo
+    is kept; gone with the match's last demo. `/comms` lists such a match for who started it (with nobody known to have, for who talked
+    in it), and for the site's streamers ([site](site.md#matches-with-comms)).
+    A match kept before there was such a file gets one as the server starts, from its files: its
+    speakers from its `.voice` files and picks, its players from its demos (read once, on a
+    thread of its own). Who started it is not in those, so it has no owner.
   - Swept every 5 minutes.
 - Demos of an older TF2 build (other class tables) cannot be played to a client; the sidebar
   says so, as it says any reason the relay cannot play.

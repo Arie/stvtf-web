@@ -5,11 +5,12 @@ use std::time::{Duration, SystemTime};
 
 use stvtf::demo::Files;
 
+use super::about::{Player, Speaker, Whom, about, catch_up};
 use super::comms::{Built, By, SILENCE, Spoken, WhoNow, build, close_up, comms_key, pick, picks_file, slots_in, voice_of, voices_in};
 use super::downloads::{Download, downloads};
 use super::store::LiveDemos;
 use super::sweep::sweep_kept;
-use crate::matches::hub::tests::snapshot;
+use crate::matches::hub::tests::{player, snapshot};
 use crate::matches::loads::Loads;
 use crate::testing::{TempDir, server};
 
@@ -331,7 +332,7 @@ fn the_loads_dropped_by_the_recording_lose_their_demos_but_for_comms() {
     demos.keep_from(2);
     let mut left: Vec<String> = std::fs::read_dir(&*dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     left.sort();
-    assert_eq!(left, ["kept-m-0-100.dem", "kept-m-0-100.dem.voice", "live-m-2-10.dem", "live-m-2-9100.dem"]);
+    assert_eq!(left, ["kept-m-0-100.dem", "kept-m-0-100.dem.voice", "kept-m.json", "live-m-2-10.dem", "live-m-2-9100.dem"]);
     assert_eq!((demos.at(0, 100), demos.at(1, 100)), (None, None));
     assert_eq!(demos.at(2, 9200), Some(dir.join("live-m-2-9100.dem")));
     // A restart finds the kept one as its load's demo again; the recording says it is gone.
@@ -404,4 +405,111 @@ fn a_voice_that_was_no_players_is_the_players_it_is_said_to_be_when_the_demo_is_
     // Said to be another, it is another demo to play.
     assert_ne!(comms_key(&dir, "m", "0-1", &|_| None), comms_key(&dir, "m", "0-1", &now));
     assert_eq!(comms_key(&dir, "m", "0-1", &now), comms_key(&dir, "m", "0-1", &now));
+}
+
+#[test]
+fn whose_a_matchs_comms_are_is_written_down_from_the_first_word_said() {
+    let dir = TempDir::new("about");
+    // Started by the one with account 3.
+    let demos = LiveDemos::started_by(&dir, "m", Some("76561197960265731".into()));
+    let playing = |tick: u32, players: &[(u32, &str)]| {
+        let players = players.iter().map(|(account, name)| stvtf::output::Player {
+            steamid: format!("[U:1:{account}]"),
+            ..player(1, name, stvtf::output::Team::Red)
+        });
+        demos.note_line(&snapshot(tick, None, players.collect()));
+    };
+    demos.note_line(&server("cp_a"));
+    write_demo(demos.create("cp_a", 100).unwrap(), "cp_a", &[100, 104]);
+    playing(100, &[(5, "scout"), (6, "medic")]);
+    assert_eq!(about(&dir, "m"), None, "nobody talked: nothing to keep");
+    demos.append_voice(&spoken(103));
+    let known = about(&dir, "m").unwrap();
+    assert_eq!(known.owner.as_deref(), Some("76561197960265731"));
+    assert_eq!(known.speakers, [Speaker { whom: Whom::Account { account: 5 }, name: String::new() }]);
+    let mut players = known.players.clone();
+    players.sort_by_key(|p| p.account);
+    assert_eq!(players, [Player { account: 5, name: "scout".into() }, Player { account: 6, name: "medic".into() }]);
+    // Someone who is no player talks, and a player joins later.
+    let coach = Spoken { tick: 104, by: By::Voice { who: "discord:77".into(), name: Some("coach".into()) }, frames: vec!["aA==".into()] };
+    demos.append_voice(&coach);
+    demos.append_voice(&coach);
+    playing(110, &[(5, "scout"), (7, "sub")]);
+    let known = about(&dir, "m").unwrap();
+    assert_eq!(known.speakers.len(), 2, "each speaker once");
+    let mut names = known.names();
+    names.sort_unstable();
+    assert_eq!(names, ["coach", "medic", "scout", "sub"]);
+    // It is the match of who started it and who talked in it, not of the others who played.
+    assert!(known.of(3, &|_| None) && known.of(5, &|_| None) && ![6, 7, 8].iter().any(|a| known.of(*a, &|_| None)));
+    assert!([5, 6, 7].iter().all(|a| known.played(*a)) && !known.played(8));
+    assert!(known.of(8, &|who| (who == "discord:77").then_some(8)), "the coach, once known as a player");
+    assert!(known.started_by("76561197960265731") && !known.started_by("76561197960265733"));
+    // Listed for who started it alone; with nobody known to have, for those who talked in it.
+    let listed =
+        |known: &super::About, account: u32| known.listed_for(&(76_561_197_960_265_728 + u64::from(account)).to_string(), Some(account));
+    assert!(listed(&known, 3) && !listed(&known, 5) && !listed(&known, 6));
+    let mut unowned = known.clone();
+    unowned.owner = None;
+    assert!(listed(&unowned, 5) && !listed(&unowned, 3) && !listed(&unowned, 6));
+    assert!(!unowned.listed_for("organiser", None));
+    // The next process goes on from it.
+    let next = LiveDemos::started_by(&dir, "m", None);
+    next.append_voice(&spoken(105));
+    next.note_line(&snapshot(
+        120,
+        None,
+        vec![stvtf::output::Player { steamid: "[U:1:9]".into(), ..player(1, "late", stvtf::output::Team::Blue) }],
+    ));
+    let known = about(&dir, "m").unwrap();
+    assert!(known.started_by("76561197960265731") && known.speakers.len() == 2 && known.played(9) && known.played(6));
+    // Kept with the demos, and gone with the last of them.
+    next.forget();
+    let day = Duration::from_hours(24);
+    sweep_kept(&dir, day, 1 << 30);
+    assert!(dir.join("kept-m-0-100.dem").exists() && about(&dir, "m").is_some());
+    std::fs::remove_file(dir.join("kept-m-0-100.dem")).unwrap();
+    sweep_kept(&dir, day, 1 << 30);
+    assert_eq!(about(&dir, "m"), None);
+}
+
+#[test]
+fn a_match_kept_before_it_was_written_down_whose_it_is_gets_that_from_its_files() {
+    let dir = TempDir::new("about-before");
+    let demo = dir.join("kept-m-0-1.dem");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../stvtf/tests/fixtures/tc_hydro.dem"), &demo).unwrap();
+    let slots = slots_in(&std::fs::read(&demo).unwrap());
+    let (tick, players) = slots.iter().rev().find(|(_, p)| p.len() > 1).expect("players in the demo");
+    let ((talker, slot), (silent, _)) = (players[0], players[1]);
+    let said = [
+        Spoken { tick: *tick, by: By::Player { slot, account: talker }, frames: vec!["aA==".into()] },
+        Spoken { tick: *tick, by: By::Voice { who: "discord:77".into(), name: Some("kx2".into()) }, frames: vec!["aA==".into()] },
+    ];
+    let lines: Vec<String> = said.iter().map(|s| serde_json::to_string(s).unwrap()).collect();
+    std::fs::write(voice_of(&demo), lines.join("\n") + "\n").unwrap();
+    // A demo nobody talked in, of another match: none of this is said of it.
+    std::fs::copy(&demo, dir.join("live-x-0-1.dem")).unwrap();
+    catch_up(&dir);
+    assert_eq!(about(&dir, "x"), None);
+    let known = about(&dir, "m").unwrap();
+    assert_eq!(known.owner, None, "who started it is nowhere on disk");
+    assert_eq!(known.speakers.len(), 2);
+    assert!(known.heard(talker, &|_| None) && !known.heard(silent, &|_| None));
+    assert!(known.played(silent) && !known.of(silent, &|_| None), "who played in it, from the demo");
+    assert!(known.players.iter().all(|p| !p.name.is_empty()) && known.names().contains(&"kx2"));
+    // Its demos are read once.
+    let written = std::fs::read(dir.join("kept-m.json")).unwrap();
+    assert!(String::from_utf8_lossy(&written).contains(r#""complete":true"#));
+    catch_up(&dir);
+    assert_eq!(std::fs::read(dir.join("kept-m.json")).unwrap(), written);
+    // A voice said to be a player makes it that player's match too, until said otherwise.
+    assert!(!known.of(4_000_000_000, &|_| None));
+    pick(&dir, "m", "0-1", "discord:77", Some("[U:1:4000000000]")).unwrap();
+    let known = about(&dir, "m").unwrap();
+    assert!(known.of(4_000_000_000, &|_| None) && known.played(silent));
+    assert!(known.listed_for("7", Some(4_000_000_000)), "picked in this match: listed for them");
+    let elsewhere = |who: &str| (who == "discord:77").then_some(9);
+    assert!(known.heard(9, &elsewhere) && !known.listed_for("7", Some(9)), "not by what is known of a voice elsewhere");
+    pick(&dir, "m", "0-1", "discord:77", None).unwrap();
+    assert!(!about(&dir, "m").unwrap().of(4_000_000_000, &|_| None));
 }

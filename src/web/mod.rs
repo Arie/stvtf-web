@@ -12,6 +12,7 @@ mod cameras;
 mod client;
 mod content;
 mod events;
+mod kept;
 mod limits;
 mod matches;
 mod mine;

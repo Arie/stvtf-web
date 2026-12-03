@@ -160,6 +160,44 @@ h2 {
   color: var(--dim);
   font-weight: 600;
 }
+/* The front page's menu: small links across from the logo. */
+.top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.menu {
+  display: flex;
+  gap: 14px;
+  font-size: 13px;
+}
+.menu a {
+  color: var(--dim);
+  text-decoration: none;
+}
+.menu a:hover {
+  color: var(--text);
+}
+/* The list of every match with comms: who was in each under its maps, and the pages before and
+   after. */
+.mine small {
+  display: block;
+  color: var(--dim);
+  font-size: 13px;
+}
+#comms form {
+  margin: 12px 0;
+}
+.pages a {
+  color: var(--blue);
+}
+.pages {
+  display: flex;
+  margin-top: 16px;
+}
+.pages .older {
+  margin-left: auto;
+}
 /* A match that ended: a row for each map kept with its comms. The row plays it; the button beside it
    downloads it. */
 .kept {

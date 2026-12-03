@@ -13,7 +13,12 @@
 </head>
 <body>
 <main id="front" data-signed="{% if signed %}1{% endif %}" data-max="{{ max }}">
-  <img class="logo" src="favicon.svg" alt="stv.tf" width="56" height="56">
+  <header class="top">
+    <img class="logo" src="favicon.svg" alt="stv.tf" width="56" height="56">
+    {%- if recordings %}
+    <nav class="menu"><a href="comms">Recordings</a></nav>
+    {%- endif %}
+  </header>
   <h1>Watch a match</h1>
   <p>Paste a SourceTV connect string, like <code>connect host:27020; password "tv"</code>, or a
   demos.tf link, like <code>https://demos.tf/1527264</code>.</p>

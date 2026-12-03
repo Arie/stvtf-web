@@ -84,7 +84,10 @@ pub(crate) fn pick(dir: &Path, id: &str, file: &str, who: &str, steamid: Option<
     with_comms(dir, id, file).context("no such demo")?;
     let mut all = picks(dir, id, file);
     all.insert(who.to_string(), steamid.map(str::to_string));
-    Ok(std::fs::write(picks_file(dir, id, file), serde_json::to_vec(&all)?)?)
+    std::fs::write(picks_file(dir, id, file), serde_json::to_vec(&all)?)?;
+    // The match is that player's too now.
+    super::about::rescan(dir, id);
+    Ok(())
 }
 
 /// Whose account `voice` is in a demo with `picks`: as said of that demo, else as known (`who`).

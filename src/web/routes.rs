@@ -22,7 +22,7 @@ use super::limits::{MAX_PATH, MAX_REQUEST, USER_COOKIE};
 use super::start::{landing, watch};
 use super::throttle::{self, Kind};
 use super::visitor::{origin, return_to, set_cookie};
-use super::{Answered, Shared, assets, cameras, events, matches, pages, rooms, token, upload, voice};
+use super::{Answered, Shared, assets, cameras, events, kept, matches, pages, rooms, token, upload, voice};
 use crate::app::{App, Matches};
 
 type Routes = Router<Shared>;
@@ -135,7 +135,8 @@ pub(super) fn routes(app: &Shared) -> (Routes, Routes) {
         .route("/", get(front))
         .route("/watch", post(watched).layer(limit!(app, Open)))
         .route("/mumble", get(mumble))
-        .route("/discord", get(discord));
+        .route("/discord", get(discord))
+        .route("/comms", get(kept::all));
     let all = all
         .route("/matches", get(matches::list))
         .route("/mumble.json", get(mumble_json))

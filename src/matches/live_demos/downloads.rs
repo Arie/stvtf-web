@@ -1,5 +1,6 @@
 //! The demos of a match there are to download.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::Path;
 use std::time::SystemTime;
@@ -51,24 +52,39 @@ pub(super) fn load_tick(file: &str) -> Option<(usize, u32)> {
     (digits(load) && digits(tick)).then_some((load.parse().ok()?, tick.parse().ok()?))
 }
 
+/// The demos with comms in `dir`, of match `only` or of every match: each with its match, and
+/// its load and first tick.
+fn found(dir: &Path, only: Option<&str>) -> Vec<(String, (usize, u32), Download)> {
+    let demo = |e: std::fs::DirEntry| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let rest = [LIVE_PREFIX, KEPT_PREFIX].iter().find_map(|p| name.strip_prefix(p))?;
+        let (id, file) = match only {
+            Some(id) => (id, rest.strip_prefix(id)?.strip_prefix('-')?),
+            None => rest.split_once('-')?,
+        };
+        let file = file.strip_suffix(".dem")?;
+        let path = with_comms(dir, id, file)?;
+        let (header, meta) = (header_of(&path)?, e.metadata().ok()?);
+        // A length that is no number, or none, is 0.
+        let seconds = header.seconds.max(0.0) as u32;
+        let download = Download { file: file.to_string(), map: header.map, bytes: meta.len(), seconds, written: meta.modified().ok() };
+        Some((id.to_string(), load_tick(file)?, download))
+    };
+    let mut found: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(demo).collect();
+    found.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+    found
+}
+
 /// Match `id`'s demos with comms in `dir`, the earliest load first.
 pub(crate) fn downloads(dir: &Path, id: &str) -> Vec<Download> {
-    let mut found: Vec<((usize, u32), Download)> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let rest = [LIVE_PREFIX, KEPT_PREFIX].iter().find_map(|p| name.strip_prefix(p))?;
-            let file = rest.strip_prefix(id)?.strip_prefix('-')?.strip_suffix(".dem")?;
-            let path = with_comms(dir, id, file)?;
-            let (header, meta) = (header_of(&path)?, e.metadata().ok()?);
-            // A length that is no number, or none, is 0.
-            let seconds = header.seconds.max(0.0) as u32;
-            let download = Download { file: file.to_string(), map: header.map, bytes: meta.len(), seconds, written: meta.modified().ok() };
-            Some((load_tick(file)?, download))
-        })
-        .collect();
-    found.sort_by_key(|(at, _)| *at);
-    found.into_iter().map(|(_, d)| d).collect()
+    found(dir, Some(id)).into_iter().map(|(_, _, d)| d).collect()
+}
+
+/// Every match's demos with comms in `dir`, by match, the earliest load first.
+pub(crate) fn downloads_by_match(dir: &Path) -> BTreeMap<String, Vec<Download>> {
+    let mut all: BTreeMap<String, Vec<Download>> = BTreeMap::new();
+    for (id, _, download) in found(dir, None) {
+        all.entry(id).or_default().push(download);
+    }
+    all
 }

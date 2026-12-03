@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recordings · stv.tf</title>
+<base href="{{ base }}/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app/{{ version }}/landing.css">
+</head>
+<body>
+<main id="comms">
+  <a href="{{ base }}/"><img class="logo" src="favicon.svg" alt="stv.tf" width="56" height="56"></a>
+  <h1>Recordings</h1>
+  <form method="get" action="comms">
+    <input name="q" value="{{ q }}" placeholder="Name, Steam ID or map" autocomplete="off" spellcheck="false">
+    <button>Search</button>
+  </form>
+  {%- if matches.is_empty() %}
+  <p class="none">Nothing found</p>
+  {%- else %}
+  <ul class="mine">
+    {%- for m in matches %}
+    <li><a href="{{ base }}{{ m.page }}"><b>{{ m.day }}</b> {{ m.maps }}{% if !m.names.is_empty() %}<small>{{ m.names }}</small>{% endif %}</a></li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- if !newer.is_empty() || !older.is_empty() %}
+  <p class="pages">
+    {%- if !newer.is_empty() %}<a href="{{ newer }}">Newer</a>{% endif %}
+    {%- if !older.is_empty() %}<a class="older" href="{{ older }}">Older</a>{% endif %}
+  </p>
+  {%- endif %}
+</main>
+</body>
+</html>

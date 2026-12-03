@@ -356,6 +356,95 @@ fn a_matchs_demos_with_comms_are_listed_and_downloaded_the_match_gone_too() {
     assert!(gone.contains(&format!("Kept until {}</p>", day(written + month))), "{gone}");
 }
 
+/// [`kept_app`] behind a site, with its key: match `id` was started by account 3; 5 and 6 played
+/// in it, and 5 talked.
+fn owned_app(id: &str) -> (TestApp, TempDir, String) {
+    let (mut app, dir) = kept_app(id);
+    let key = "42".repeat(32);
+    app.keys = Some(Arc::new(token::Keys::from_hex(&key).unwrap()));
+    app.home = Some("https://serveme.tf/stv".into());
+    let about =
+        r#"{"owner":"76561197960265731","players":[{"account":5,"name":"kx2"},{"account":6,"name":"Zesty"}],"speakers":[{"account":5}]}"#;
+    std::fs::write(dir.join(format!("kept-{id}.json")), about).unwrap();
+    (app, dir, key)
+}
+
+#[test]
+fn someone_signed_in_has_their_recordings_listed_those_they_started_and_no_others() {
+    let id = "ab".repeat(16);
+    let (app, dir, key) = owned_app(&id);
+    let signed = |account: u64, streamer: bool| {
+        signed_in(&app, &key, &format!(r#"{{"uid":"{}","name":"n","streamer":{streamer}}}"#, 76_561_197_960_265_728 + account))
+    };
+    let (starter, player, opponent) = (signed(3, false), signed(5, false), signed(6, false));
+    let menu = r#"<nav class="menu"><a href="comms">Recordings</a></nav>"#;
+    assert!(get(&app, "/", &starter).contains(menu) && get(&app, "/", &player).contains(menu) && !get(&app, "/", "").contains(menu));
+    assert!(get(&app, "/comms", "").starts_with("HTTP/1.1 403"), "nobody signed in");
+    let link = format!(r#"<a href="/w/{id}/">"#);
+    let list = get(&app, "/comms", &starter);
+    assert!(list.starts_with("HTTP/1.1 200") && list.contains(&link) && list.contains("</b> cp_a<small>"), "{list}");
+    assert!(!get(&app, "/comms", &player).contains(&link), "started by someone: not for who talked in it");
+    assert!(!get(&app, "/comms", &opponent).contains(&link), "nor for who only played in it: they may be the other team");
+    // One nobody is known to have started is listed for who talked in it.
+    let other = "cd".repeat(16);
+    for end in ["dem", "dem.voice"] {
+        std::fs::copy(dir.join(format!("kept-{id}-100.{end}")), dir.join(format!("kept-{other}-100.{end}"))).unwrap();
+    }
+    std::fs::write(dir.join(format!("kept-{other}.json")), r#"{"players":[{"account":6,"name":"Zesty"}],"speakers":[{"account":5}]}"#)
+        .unwrap();
+    let theirs = format!(r#"<a href="/w/{other}/">"#);
+    assert!(get(&app, "/comms", &player).contains(&theirs));
+    assert!(!get(&app, "/comms", &starter).contains(&theirs) && !get(&app, "/comms", &opponent).contains(&theirs));
+    // What they look for is looked for among their own.
+    assert!(get(&app, "/comms?q=zesty", &player).contains(&theirs) && !get(&app, "/comms?q=zesty", &player).contains(&link));
+    assert!(get(&app, "/comms?q=zesty", &opponent).contains("Nothing found"));
+}
+
+#[test]
+fn a_streamer_has_every_recording_listed_and_looks_for_one_by_name_steam_id_or_map() {
+    let id = "ab".repeat(16);
+    let (app, dir, key) = owned_app(&id);
+    let signed = |account: u64, streamer: bool| {
+        signed_in(&app, &key, &format!(r#"{{"uid":"{}","name":"n","streamer":{streamer}}}"#, 76_561_197_960_265_728 + account))
+    };
+    // Every match with comms, whoever started it.
+    let streamer = signed(9, true);
+    assert!(get(&app, "/", &streamer).contains(r#"<nav class="menu"><a href="comms">Recordings</a></nav>"#));
+    let list = |query: &str| get(&app, &format!("/comms{query}"), &streamer);
+    let link = format!(r#"<a href="/w/{id}/">"#);
+    let all = list("");
+    assert!(all.starts_with("HTTP/1.1 200") && all.contains(&link) && all.contains("cp_a<small>kx2, Zesty</small>"), "{all}");
+    // Looked for by a name, a Steam id as people write them, or a map.
+    for found in ["zest", "KX", "%5BU%3A1%3A6%5D", "STEAM_0%3A1%3A2", "76561197960265731", "cp_a"] {
+        assert!(list(&format!("?q={found}")).contains(&link), "{found}");
+    }
+    for none in ["nobody", "%5BU%3A1%3A8%5D", "76561197960265736"] {
+        let page = list(&format!("?q={none}"));
+        assert!(!page.contains(&link) && page.contains("Nothing found"), "{none}: {page}");
+    }
+    assert!(list("?q=%22%3E%3Cb%3E").contains(r#"value="&#34;&#62;&#60;b&#62;""#), "what was looked for is escaped");
+    // Fifty a page, the latest first.
+    for n in 0..51 {
+        for end in ["dem", "dem.voice"] {
+            std::fs::copy(dir.join(format!("kept-{id}-100.{end}")), dir.join(format!("kept-{n:032x}-100.{end}"))).unwrap();
+        }
+    }
+    let rows = |page: &str| page.matches("<li>").count();
+    let first = list("?q=cp_a");
+    assert!(
+        rows(&first) == 50 && first.contains(r#"<a class="older" href="comms?q=cp_a&#38;page=1">Older</a>"#) && !first.contains("Newer"),
+        "{first}"
+    );
+    let second = list("?q=cp_a&page=1");
+    assert!(
+        rows(&second) == 2 && second.contains(r#"<a href="comms?q=cp_a&#38;page=0">Newer</a>"#) && !second.contains("Older"),
+        "{second}"
+    );
+    assert!(first.contains(&format!("/w/{:032x}/", 50)) && second.contains(&link), "the first kept is the last listed");
+    let past = list("?page=9");
+    assert!(past.contains("Nothing found") && past.contains("comms?q=&#38;page=1"), "past the end: back to the last page: {past}");
+}
+
 #[test]
 fn two_demos_with_comms_asked_for_in_turn_are_each_built_once() {
     let id = "ef".repeat(16);

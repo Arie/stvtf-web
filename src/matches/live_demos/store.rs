@@ -1,15 +1,17 @@
 //! A match's live demos as they are written: the one being written and those before.
 
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use super::Spoken;
+use super::about::{self, Player, Speaker, Whom};
 use super::comms::voice_of;
 use super::downloads::{load_tick, map_of};
 use super::sweep::{KEPT_PREFIX, drop_or_keep};
+use super::{By, Spoken};
 use crate::matches::loads::Loads;
 use crate::matches::sessions::LIVE_PREFIX;
 use crate::report::fault;
@@ -40,10 +42,26 @@ pub(super) struct Inner {
     pub(super) loads: Loads,
 }
 
+/// Who is in a match, for the file that says whose its comms are (see [`about`]).
+#[derive(Default)]
+pub(super) struct People {
+    /// The players seen in it, by account, and their names.
+    players: HashMap<u32, String>,
+    /// Those who talked in it: a player's account, or who a voice is where it talks.
+    spoke: HashSet<String>,
+    /// Whether the file is there: a match nobody talked in has none.
+    written: bool,
+}
+
 pub(crate) struct LiveDemos {
     pub(super) dir: PathBuf,
     pub(super) id: String,
+    /// Who started the match: their Steam id as the site signs them in.
+    owner: Option<String>,
+    /// Nothing was said in it before this process had it: the players it sees are all of them.
+    whole: bool,
     pub(super) inner: Mutex<Inner>,
+    people: Mutex<People>,
 }
 
 /// Match `id`'s demos in `dir`, as a restart finds them. Of those named without their load, the
@@ -109,14 +127,72 @@ impl Inner {
 }
 
 impl LiveDemos {
-    /// Match `id`'s demos in `dir`, with those a process before this one left there; its loads go
-    /// on from the latest of them, till [`LiveDemos::go_on_from`] says better.
+    /// [`LiveDemos::started_by`] nobody known.
+    #[cfg(test)]
     pub(crate) fn new(dir: &Path, id: &str) -> Arc<LiveDemos> {
+        LiveDemos::started_by(dir, id, None)
+    }
+
+    /// Match `id`'s demos in `dir`, with those a process before this one left there; its loads go
+    /// on from the latest of them, till [`LiveDemos::go_on_from`] says better. `owner` started
+    /// the match.
+    pub(crate) fn started_by(dir: &Path, id: &str, owner: Option<String>) -> Arc<LiveDemos> {
         let mut inner = demos_on_disk(dir, id);
         let newest = inner.demos.iter().filter_map(|d| d.back).max().unwrap_or(0);
         inner.number_back(inner.deployed_at(newest, None));
         inner.loads = inner.demos.last().map_or_else(Loads::default, |d| Loads::resumed(d.load, Some(d.map.clone()), Some(d.first_tick)));
-        Arc::new(LiveDemos { dir: dir.to_owned(), id: id.to_string(), inner: Mutex::new(inner) })
+        let known = about::about(dir, id);
+        let whole = known.is_none() && !inner.demos.iter().any(|d| super::comms::has_voice(&d.path));
+        let spoke = known.iter().flat_map(|a| &a.speakers).map(|s| spoken_key(&s.whom)).collect();
+        let people = People { players: HashMap::new(), spoke, written: known.is_some() };
+        Arc::new(LiveDemos { dir: dir.to_owned(), id: id.to_string(), owner, whole, inner: Mutex::new(inner), people: Mutex::new(people) })
+    }
+
+    /// Writes whose the match's comms are: who started it, its players so far, and `speaker` if
+    /// they just talked for the first time.
+    fn settle(&self, speaker: Option<Speaker>) {
+        let players = {
+            let mut people = lock(&self.people);
+            people.written = true;
+            people.players.iter().map(|(account, name)| Player { account: *account, name: name.clone() }).collect()
+        };
+        about::settle(&self.dir, &self.id, self.owner.as_deref(), players, speaker, self.whole);
+    }
+
+    /// The players in a snapshot are in the match. Written down once someone has talked.
+    fn note_players(&self, players: &[stvtf::output::Player]) {
+        let mut people = lock(&self.people);
+        let mut new = false;
+        for p in players {
+            let Some(account) = crate::voice::ids::account_of(&p.steamid) else { continue };
+            match people.players.get_mut(&account) {
+                Some(name) if name.is_empty() && !p.name.is_empty() => name.clone_from(&p.name),
+                Some(_) => continue,
+                None => drop(people.players.insert(account, p.name.clone())),
+            }
+            new = true;
+        }
+        let written = people.written;
+        drop(people);
+        if new && written {
+            self.settle(None);
+        }
+    }
+
+    /// Someone talked: written down the first time they do.
+    fn note_speaker(&self, by: &By) {
+        let whom = match by {
+            By::Player { account, .. } => Whom::Account { account: *account },
+            By::Voice { who, .. } => Whom::Voice { who: who.clone() },
+        };
+        if !lock(&self.people).spoke.insert(spoken_key(&whom)) {
+            return;
+        }
+        let name = match by {
+            By::Voice { name, .. } => name.clone().unwrap_or_default(),
+            By::Player { .. } => String::new(),
+        };
+        self.settle(Some(Speaker { whom, name }));
     }
 
     /// The match's loads go on from `loads`, its recording's, resumed: the demos named without
@@ -130,10 +206,14 @@ impl LiveDemos {
 
     /// A line of the match, as its recording gets it: the load a snapshot is of.
     pub(crate) fn note_line(&self, line: &stvtf::Line) -> Option<usize> {
-        let loads = &mut lock(&self.inner).loads;
         match line {
-            stvtf::Line::Server(s) => loads.server(&s.map),
-            stvtf::Line::Snapshot(s) => return Some(loads.snapshot(s.tick).0),
+            stvtf::Line::Server(s) => lock(&self.inner).loads.server(&s.map),
+            stvtf::Line::Snapshot(s) => {
+                let load = lock(&self.inner).loads.snapshot(s.tick).0;
+                // Not under the lock: it may write a file.
+                self.note_players(&s.players);
+                return Some(load);
+            }
             _ => {}
         }
         None
@@ -162,8 +242,10 @@ impl LiveDemos {
             return;
         }
         let at = inner.demos.partition_point(|d| d.load < n);
-        for d in inner.demos.drain(..at) {
-            drop_or_keep(&d.path);
+        let kept = inner.demos.drain(..at).filter(|d| drop_or_keep(&d.path)).count();
+        drop(inner);
+        if kept > 0 {
+            self.settle(None);
         }
     }
 
@@ -171,11 +253,11 @@ impl LiveDemos {
     /// are kept.
     pub(crate) fn forget(&self) {
         let mut inner = lock(&self.inner);
-        for d in inner.demos.drain(..) {
-            drop_or_keep(&d.path);
-        }
-        for path in inner.past.drain(..) {
-            drop_or_keep(&path);
+        let demos: Vec<PathBuf> = inner.demos.drain(..).map(|d| d.path).collect();
+        let kept = demos.iter().chain(&std::mem::take(&mut inner.past)).filter(|path| drop_or_keep(path)).count();
+        drop(inner);
+        if kept > 0 {
+            self.settle(None);
         }
     }
 
@@ -186,9 +268,19 @@ impl LiveDemos {
         let written = serde_json::to_string(said)
             .map_err(std::io::Error::other)
             .and_then(|line| writeln!(File::options().create(true).append(true).open(voice_of(&demo.path))?, "{line}"));
-        if let Err(e) = written {
-            fault!("keeping voice for a demo: {e}");
+        drop(inner);
+        match written {
+            Ok(()) => self.note_speaker(&said.by),
+            Err(e) => fault!("keeping voice for a demo: {e}"),
         }
+    }
+}
+
+/// What a speaker is known by among those who talked.
+fn spoken_key(whom: &Whom) -> String {
+    match whom {
+        Whom::Account { account } => account.to_string(),
+        Whom::Voice { who } => who.clone(),
     }
 }
 
