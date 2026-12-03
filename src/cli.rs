@@ -134,6 +134,9 @@ struct Cli {
     /// The most GB of demos kept with their comms; the oldest go first.
     #[arg(long, value_name = "GB", env = "STVTF_COMMS_GB", default_value_t = 25, value_parser = comms_gb)]
     comms_gb: u64,
+    /// The most GB of demos.tf and uploaded demos kept; the longest unplayed go first.
+    #[arg(long, value_name = "GB", env = "STVTF_DEMOS_GB", default_value_t = 10, value_parser = demos_gb)]
+    demos_gb: u64,
     /// This region's name, in logs and Sentry.
     #[arg(long, value_name = "NAME", env = "STVTF_REGION")]
     region: Option<String>,
@@ -195,6 +198,7 @@ pub(crate) struct Options {
     pub(crate) discord: Option<(String, String, String)>,
     /// The most bytes of demos kept with their comms.
     pub(crate) comms_budget: u64,
+    pub(crate) demos_budget: u64,
     pub(crate) region: Option<String>,
     /// How many people one address may be, for the rate limits; 0 for none.
     pub(crate) people_per_address: u32,
@@ -257,6 +261,7 @@ impl Options {
                 .zip(set(cli.discord_redirect))
                 .map(|((id, secret), redirect)| (id, secret, redirect)),
             comms_budget: cli.comms_gb << 30,
+            demos_budget: cli.demos_gb << 30,
             region: set(cli.region),
             people_per_address: cli.people_per_address,
         })
@@ -286,6 +291,11 @@ fn on(s: &str) -> Result<bool> {
 /// GB of demos with comms: 25 when empty.
 fn comms_gb(s: &str) -> Result<u64> {
     Ok(if s.is_empty() { 25 } else { s.parse()? })
+}
+
+/// GB of demos.tf and uploaded demos: 10 when empty.
+fn demos_gb(s: &str) -> Result<u64> {
+    Ok(if s.is_empty() { 10 } else { s.parse()? })
 }
 
 /// `A-B`: ports A to B.
@@ -412,6 +422,7 @@ mod tests {
             "STVTF_DISCORD_CLIENT_SECRET",
             "STVTF_DISCORD_REDIRECT",
             "STVTF_COMMS_GB",
+            "STVTF_DEMOS_GB",
             "STVTF_REGION",
             "STVTF_BEHIND_PROXY",
         ];
@@ -435,6 +446,9 @@ mod tests {
         assert_eq!(["1", "true", "", "0", "yes"].map(|v| on(v).unwrap()), [true, true, false, false, false]);
         assert!(options(&["--comms-gb", "lots"]).is_err());
         assert_eq!(options(&["--comms-gb", "10"]).unwrap().comms_budget, 10 << 30);
+        assert_eq!((defaults.demos_budget, options(&["--demos-gb="]).unwrap().demos_budget), (10 << 30, 10 << 30));
+        assert!(options(&["--demos-gb", "lots"]).is_err());
+        assert_eq!(options(&["--demos-gb", "5"]).unwrap().demos_budget, 5 << 30);
         // The sites asked are `--link-sites`, else `--home`.
         assert_eq!(options(&["--home", "https://a/stv"]).unwrap().link_sites, ["https://a/stv"]);
         let sites = options(&["--home", "https://a/stv", "--link-sites", " https://b/stv, ,https://c/stv"]).unwrap();

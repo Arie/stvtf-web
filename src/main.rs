@@ -75,7 +75,7 @@ fn main() -> Result<()> {
         streams: Arc::default(),
         throttle: web::throttle::Throttle::new(options.people_per_address),
         ending: tokio_util::sync::CancellationToken::new(),
-        rooms: rooms::registry::Rooms::new(store, relays).with_maps(options.cache.clone()).with_comms_budget(options.comms_budget),
+        rooms: rooms::registry::Rooms::new(store, relays).with_maps(options.cache.clone()).with_budgets(&options),
         voice: voice::VoiceSetup {
             key: voice_key.clone(),
             links: voice::links::Links::new(options.sessions.as_deref(), options.discord.clone()),

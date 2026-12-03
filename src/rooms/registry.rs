@@ -36,9 +36,10 @@ pub(crate) const COMMS_DEMOS_KEPT: Duration = Duration::from_hours(30 * 24);
 const COMMS_DEMOS_BUDGET: u64 = 25 << 30;
 
 /// demos.tf demos kept for the next to play them (the file, and what it decodes to): for a
-/// month since last played, and at most 5 GB of them (the longest unplayed go first).
+/// month since last played, and at most 10 GB of them unless `--demos-gb` says otherwise (the
+/// longest unplayed go first).
 const DEMOS_KEPT: Duration = Duration::from_hours(30 * 24);
-const DEMOS_BUDGET: u64 = 5 << 30;
+const DEMOS_BUDGET: u64 = 10 << 30;
 
 #[derive(Default)]
 pub(crate) struct Rooms {
@@ -59,6 +60,8 @@ pub(crate) struct Rooms {
     mark: String,
     /// The most bytes of demos with comms kept (`--comms-gb`); else `COMMS_DEMOS_BUDGET`.
     comms_budget: Option<u64>,
+    /// The most bytes of demos.tf and uploaded demos kept (`--demos-gb`); else `DEMOS_BUDGET`.
+    demos_budget: Option<u64>,
 }
 
 /// A room open here, and what goes with it.
@@ -154,9 +157,10 @@ impl Rooms {
         self
     }
 
-    /// The most bytes of demos with comms kept, where a region's disk is small.
-    pub(crate) fn with_comms_budget(mut self, bytes: u64) -> Rooms {
-        self.comms_budget = Some(bytes);
+    /// The most bytes kept of demos with comms, and of demos.tf and uploaded demos, as the
+    /// `options` say.
+    pub(crate) fn with_budgets(mut self, options: &crate::cli::Options) -> Rooms {
+        (self.comms_budget, self.demos_budget) = (Some(options.comms_budget), Some(options.demos_budget));
         self
     }
 
@@ -510,7 +514,7 @@ impl Rooms {
             ours && !running && !is_kept_demo(name) && !live_demos::is_live_demo(name)
         });
         live_demos::sweep_live(&store.dir, live, LIVE_DEMO_KEPT);
-        sweep_demos(&store.dir, DEMOS_KEPT, DEMOS_BUDGET, STALE);
+        sweep_demos(&store.dir, DEMOS_KEPT, self.demos_budget.unwrap_or(DEMOS_BUDGET), STALE);
         live_demos::sweep_kept(&store.dir, COMMS_DEMOS_KEPT, self.comms_budget.unwrap_or(COMMS_DEMOS_BUDGET));
     }
 }

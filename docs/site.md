@@ -34,7 +34,8 @@ Fetched to disk (many at a time) and decoded (one at a time: it holds the file i
 gzipped stvtf output; the page says how far that is (`downloading 40%`, `decoding`). With
 `--sessions` the output is kept there as `demo-<id>.gz` (and the file as `demo-<id>.dem`, where
 relays play it), so the next to open the demo waits for neither: for a month since last played,
-and 5 GB of them at most (the longest unplayed go first). Plays once at
+and 10 GB of them at most (`STVTF_DEMOS_GB`: 5 in au and sea, whose disks are small; the
+longest unplayed go first). Plays once at
 game speed, holding still while unwatched; everyone who opens it watches together. Ends like a
 live match, 3 minutes after its last viewer; not picked up after a restart. Counts towards
 `--max-matches`. Page: `/w/d<id>/`. Once ended, that link plays it again
@@ -49,7 +50,7 @@ signs in, from anyone) and plays it as a match of its own at `/w/demo/<id>/` (a 
 that player's game was sent, so players out of their sight stand where they were last seen, and
 TF2 in its room watches as that player. The same file sent again, by anyone, is the one kept.
 
-Kept as a demos.tf demo is (30 days since last played, within the same 5 GB), and one of one
+Kept as a demos.tf demo is (30 days since last played, within the same budget), and one of one
 person: another takes its place.
 While it is kept its link plays it again.
 
