@@ -12,8 +12,8 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng};
-use aes_gcm::{Aes256Gcm, Nonce};
+use aes_gcm::Aes256Gcm;
+use aes_gcm::aead::{Aead, Generate, Key, KeyInit, Nonce};
 use anyhow::{Result, anyhow, bail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -103,12 +103,12 @@ impl Keys {
 
     /// A key made up now, that nobody else has.
     pub fn random() -> Self {
-        Keys { cipher: Aes256Gcm::new(&Aes256Gcm::generate_key(&mut OsRng)), used: Mutex::default() }
+        Keys { cipher: Aes256Gcm::new(&Key::<Aes256Gcm>::generate()), used: Mutex::default() }
     }
 
     /// 12-byte random nonce | ciphertext | tag, the layout of the tokens.
     pub fn seal(&self, plain: &[u8]) -> Vec<u8> {
-        let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+        let nonce = Nonce::<Aes256Gcm>::generate();
         let mut out = nonce.to_vec();
         out.extend(self.cipher.encrypt(&nonce, plain).expect("internal error: AES-GCM cannot encrypt a buffer in memory"));
         out
@@ -119,7 +119,8 @@ impl Keys {
             bail!("too short");
         }
         let (nonce, data) = sealed.split_at(NONCE_BYTES);
-        self.cipher.decrypt(Nonce::from_slice(nonce), data).map_err(|_| anyhow!("does not decrypt with this key"))
+        let nonce = Nonce::<Aes256Gcm>::try_from(nonce)?;
+        self.cipher.decrypt(&nonce, data).map_err(|_| anyhow!("does not decrypt with this key"))
     }
 
     fn claims(&self, token: &str, now: u64) -> Result<Claims> {
@@ -200,7 +201,7 @@ impl Keys {
 pub fn seal(key_hex: &str, json: &str, nonce: [u8; NONCE_BYTES]) -> String {
     let keys = Keys::from_hex(key_hex).unwrap();
     let mut raw = nonce.to_vec();
-    raw.extend(keys.cipher.encrypt(Nonce::from_slice(&nonce), json.as_bytes()).unwrap());
+    raw.extend(keys.cipher.encrypt(&nonce.into(), json.as_bytes()).unwrap());
     URL_SAFE_NO_PAD.encode(raw)
 }
 
@@ -287,6 +288,14 @@ mod tests {
         let plain = keys.unseal(&URL_SAFE_NO_PAD.decode(&token).unwrap()).unwrap();
         let claims: serde_json::Value = serde_json::from_slice(&plain).unwrap();
         assert_eq!(claims, serde_json::json!({ "link": "77", "exp": 1060 }));
+    }
+
+    /// Cookies and the site's tokens outlive a change of the crypto crate.
+    #[test]
+    fn opens_a_token_sealed_by_aes_gcm_0_10() {
+        let token = "ExMTExMTExMTExMTaGtrrCe1PqRMWgvZbWMzUnwoLt_Qdow6hb6SnTNtwVbPOeHyt5YIZGq5eVmLVYboMNEM4b3Z";
+        let start = Keys::from_hex(KEY).unwrap().open(token, 1000).unwrap();
+        assert_eq!(start.source, Source::Connect("1.2.3.4:27020".into()));
     }
 
     #[test]

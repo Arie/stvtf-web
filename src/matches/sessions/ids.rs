@@ -2,8 +2,7 @@
 
 use std::fmt::Write as _;
 
-use aes_gcm::aead::OsRng;
-use aes_gcm::aead::rand_core::RngCore;
+use aes_gcm::aead::Generate;
 
 /// A match id: this many random bytes, as hex in links and file names.
 pub(super) const ID_BYTES: usize = 16;
@@ -99,8 +98,7 @@ pub(crate) fn is_id(name: &str) -> bool {
 
 /// Random bits from the OS as hex; the link to a match is all it takes to watch it.
 pub(crate) fn random_id() -> String {
-    let mut id = [0u8; ID_BYTES];
-    OsRng.fill_bytes(&mut id);
+    let id = <[u8; ID_BYTES]>::generate();
     id.iter().fold(String::with_capacity(2 * ID_BYTES), |mut hex, b| {
         let _ = write!(hex, "{b:02x}");
         hex
