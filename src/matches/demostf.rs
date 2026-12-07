@@ -59,7 +59,7 @@ struct Info {
 
 /// The HTTP agent for demos.tf: it gives up once an answer stalls for `stalled`.
 fn agent(stalled: Duration) -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout_connect(CONNECT_FOR).timeout_read(stalled).build()
+    ureq::Agent::config_builder().timeout_connect(Some(CONNECT_FOR)).timeout_per_read(Some(stalled)).build().into()
 }
 
 fn demo_url(agent: &ureq::Agent, id: u64) -> Result<String> {
@@ -67,7 +67,8 @@ fn demo_url(agent: &ureq::Agent, id: u64) -> Result<String> {
 }
 
 fn demo_url_from(agent: &ureq::Agent, api: &str, id: u64) -> Result<String> {
-    let body = agent.get(&format!("{api}{id}")).call().with_context(|| format!("demos.tf has no demo {id}"))?.into_string()?;
+    let body =
+        agent.get(format!("{api}{id}")).call().with_context(|| format!("demos.tf has no demo {id}"))?.into_body().read_to_string()?;
     file_url(id, &body)
 }
 
@@ -228,9 +229,10 @@ fn download(
     stop: &AtomicBool,
     said: &mut dyn FnMut(Option<u8>),
 ) -> Result<bool> {
-    let answer = agent.get(url).call()?;
-    let all = answer.header("Content-Length").and_then(|l| l.parse::<u64>().ok()).filter(|l| *l > 0);
-    let (mut from, mut chunk, mut got, mut told) = (answer.into_reader(), vec![0; 64 << 10], 0u64, None::<Instant>);
+    let answer = agent.get(url).call().with_context(|| format!("cannot download demo {id}"))?;
+    let length = answer.headers().get("content-length").and_then(|l| l.to_str().ok());
+    let all = length.and_then(|l| l.parse::<u64>().ok()).filter(|l| *l > 0);
+    let (mut from, mut chunk, mut got, mut told) = (answer.into_body().into_reader(), vec![0; 64 << 10], 0u64, None::<Instant>);
     said(all.map(|_| 0));
     loop {
         let n = from.read(&mut chunk)?;

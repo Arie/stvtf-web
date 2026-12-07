@@ -408,17 +408,17 @@ fn over_http(url: &str, key: &str) -> Home {
     let asks = home.clone();
     Home {
         since: Box::new(move |version| {
-            let answer = asks.request("GET", &format!("/cameras?since={version}")).call();
+            let answer = asks.get(&format!("/cameras?since={version}")).call();
             let answer = answer.context("cannot ask for the cameras")?;
             if answer.status() == 204 {
                 return Ok(None);
             }
             // Not as a string: that is cut off at 10 MB.
-            Ok(Some(serde_json::from_reader(std::io::Read::take(answer.into_reader(), MAX_ANSWER))?))
+            Ok(Some(serde_json::from_reader(std::io::Read::take(answer.into_body().into_reader(), MAX_ANSWER))?))
         }),
         change: Box::new(move |map, change| {
-            let ask = home.request("POST", &format!("/cameras/{map}")).set("Content-Type", "application/json");
-            ask.send_string(&serde_json::to_string(change)?).context("cannot pass a camera on")?;
+            let ask = home.post(&format!("/cameras/{map}"));
+            ask.send(serde_json::to_string(change)?).context("cannot pass a camera on")?;
             Ok(())
         }),
     }

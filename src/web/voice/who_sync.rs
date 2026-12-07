@@ -21,12 +21,12 @@ pub(crate) fn site(home: &str, keys: Arc<Keys>) -> Site {
     let agent = crate::asking::agent(TIMEOUT);
     let ask = move |discord: &str| {
         let bearer = format!("Bearer {}", keys.link_token(discord, crate::web::answer::unix_now()));
-        match agent.get(&format!("{url}{discord}")).set("Authorization", &bearer).call() {
+        match agent.get(format!("{url}{discord}")).header("Authorization", &bearer).call() {
             Ok(answer) => {
-                let said: serde_json::Value = serde_json::from_str(&answer.into_string()?)?;
+                let said: serde_json::Value = serde_json::from_str(&answer.into_body().read_to_string()?)?;
                 Ok(said["steam"].as_str().map(str::to_string))
             }
-            Err(ureq::Error::Status(404, _)) => Ok(None),
+            Err(ureq::Error::StatusCode(404)) => Ok(None),
             Err(e) => Err(e).context("cannot ask a site for a Discord link"),
         }
     };
@@ -62,4 +62,22 @@ pub(in crate::web) fn post_known(app: &App, bearer: Option<&str>, said: &RegionE
     }
     app.voice.who.take_from_region(&said.id, steamid.flatten().as_deref(), &name, &said.src, &said.by);
     StatusCode::NO_CONTENT.into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::answering;
+
+    fn asked_of(status: &'static str, body: &'static str) -> anyhow::Result<Option<String>> {
+        let (base, _) = answering(status, body);
+        (site(&base, Arc::new(Keys::random())).ask)("77")
+    }
+
+    #[test]
+    fn a_site_says_who_someone_is_or_that_it_does_not_know() {
+        assert_eq!(asked_of("200 OK", r#"{"steam":"765"}"#).unwrap().as_deref(), Some("765"));
+        assert_eq!(asked_of("404 Not Found", "").unwrap(), None);
+        assert!(asked_of("500 Internal Server Error", "").is_err());
+    }
 }

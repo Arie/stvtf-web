@@ -71,8 +71,9 @@ fn steam3(id64: &str) -> Option<String> {
 
 /// The Discord user `code` is of, and the Steam account Discord verified as theirs, if any.
 pub(crate) fn ask_discord(d: &Discord, code: &str) -> Result<(String, Option<String>)> {
-    let agent = ureq::AgentBuilder::new().timeout(TIMEOUT).build();
-    let json = |r: ureq::Response| -> Result<serde_json::Value> { Ok(serde_json::from_str(&r.into_string()?)?) };
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(TIMEOUT)).build().into();
+    let json =
+        |r: ureq::http::Response<ureq::Body>| -> Result<serde_json::Value> { Ok(serde_json::from_str(&r.into_body().read_to_string()?)?) };
     let form = [
         ("client_id", d.client_id.as_str()),
         ("client_secret", d.secret.as_str()),
@@ -80,9 +81,9 @@ pub(crate) fn ask_discord(d: &Discord, code: &str) -> Result<(String, Option<Str
         ("code", code),
         ("redirect_uri", d.redirect.as_str()),
     ];
-    let token = json(agent.post(&format!("{}/oauth2/token", d.api)).send_form(&form).context("Discord refused the sign-in")?)?;
+    let token = json(agent.post(format!("{}/oauth2/token", d.api)).send_form(form).context("Discord refused the sign-in")?)?;
     let Some(token) = token["access_token"].as_str() else { bail!("Discord gave no token") };
-    let get = |path: &str| json(agent.get(&format!("{}{path}", d.api)).set("Authorization", &format!("Bearer {token}")).call()?);
+    let get = |path: &str| json(agent.get(format!("{}{path}", d.api)).header("Authorization", format!("Bearer {token}")).call()?);
     let me = get("/users/@me")?;
     let Some(id) = me["id"].as_str().filter(|id| is_snowflake(id)) else { bail!("Discord did not say who this is") };
     let connections = get("/users/@me/connections")?;

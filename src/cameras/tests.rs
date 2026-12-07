@@ -160,3 +160,19 @@ fn a_spot_is_a_relays_camera_that_stays_or_goes_along_a_path_given() {
         assert!(Shot::new(spot, Some(rows)).is_err(), "{rows:?}");
     }
 }
+
+#[test]
+fn the_home_is_asked_and_told_with_the_key() {
+    let (base, asked) = crate::testing::answering("204 No Content", "");
+    let home = over_http(&base, "k3y");
+    assert!((home.since)(7).unwrap().is_none(), "nothing new");
+    (home.change)("cp_process_f12", &placed("Mid", 100)).unwrap();
+    let asked = crate::sync::lock(&asked);
+    assert!(asked[0].starts_with("GET /cameras?since=7 ") && asked[0].contains("authorization: bearer k3y\r\n"), "{}", asked[0]);
+    assert!(
+        asked[1].starts_with("POST /cameras/cp_process_f12 ") && asked[1].contains("content-type: application/json\r\n"),
+        "{}",
+        asked[1]
+    );
+    assert!(asked[1].ends_with(&serde_json::to_string(&placed("Mid", 100)).unwrap()), "{}", asked[1]);
+}

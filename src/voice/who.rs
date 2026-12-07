@@ -175,13 +175,12 @@ fn read(data: &[u8]) -> Option<WhoList> {
 /// Asks the stv.tf at `url` with the bot's `key`.
 fn over_http(url: &str, key: &str) -> HomeClient {
     let home = Home::new(url, key);
-    Box::new(move |method, path, body| {
-        let ask = home.request(method, path);
+    Box::new(move |_, path, body| {
         let answer = match body {
-            Some(body) => ask.set("Content-Type", "application/json").send_string(body),
-            None => ask.call(),
+            Some(body) => home.post(path).send(body),
+            None => home.get(path).call(),
         };
-        Ok(answer.context("cannot read the list of who is who")?.into_string()?)
+        Ok(answer.context("cannot read the list of who is who")?.into_body().read_to_string()?)
     })
 }
 
@@ -443,6 +442,18 @@ pub(crate) struct RegionEntry {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_home_is_posted_what_is_said_and_asked_what_changed() {
+        let (base, asked) = crate::testing::answering("200 OK", "kept");
+        let home = over_http(&base, "k3y");
+        assert_eq!(home("POST", "/voice/known", Some("{}")).unwrap(), "kept");
+        assert_eq!(home("GET", "/voice/known?since=3", None).unwrap(), "kept");
+        let asked = lock(&asked);
+        assert!(asked[0].starts_with("POST /voice/known ") && asked[0].contains("content-type: application/json\r\n"), "{}", asked[0]);
+        assert!(asked[0].ends_with("{}"), "{}", asked[0]);
+        assert!(asked[1].starts_with("GET /voice/known?since=3 ") && asked[1].contains("authorization: bearer k3y\r\n"), "{}", asked[1]);
+    }
+
     use super::*;
     use crate::testing::TempDir;
 

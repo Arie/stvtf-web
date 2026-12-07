@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde::Serialize;
+use ureq::typestate::{WithBody, WithoutBody};
 
 use crate::files::write_atomic;
 use crate::report::fault;
@@ -56,9 +57,14 @@ impl Home {
         Home { url: url.trim_end_matches('/').to_string(), bearer: format!("Bearer {key}"), agent: crate::asking::agent(TIMEOUT) }
     }
 
-    /// A request to `path` there, with the key.
-    pub(crate) fn request(&self, method: &str, path: &str) -> ureq::Request {
-        self.agent.request(method, &format!("{}{path}", self.url)).set("Authorization", &self.bearer)
+    /// A request for `path` there, with the key.
+    pub(crate) fn get(&self, path: &str) -> ureq::RequestBuilder<WithoutBody> {
+        self.agent.get(format!("{}{path}", self.url)).header("Authorization", &self.bearer)
+    }
+
+    /// JSON to be sent to `path` there, with the key.
+    pub(crate) fn post(&self, path: &str) -> ureq::RequestBuilder<WithBody> {
+        self.agent.post(format!("{}{path}", self.url)).header("Authorization", &self.bearer).header("Content-Type", "application/json")
     }
 }
 

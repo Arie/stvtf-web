@@ -87,8 +87,8 @@ pub(crate) fn site(home: &str, keys: Arc<Keys>) -> Site {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let bearer = format!("Bearer {}", keys.league_token(now));
         let ids = steam_uids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
-        let answer = agent.get(&url).query("steam_uids", &ids).set("Authorization", &bearer).call();
-        Ok(serde_json::from_str(&answer.context("cannot ask a site for league names")?.into_string()?)?)
+        let answer = agent.get(&url).query("steam_uids", &ids).header("Authorization", &bearer).call();
+        Ok(serde_json::from_str(&answer.context("cannot ask a site for league names")?.into_body().read_to_string()?)?)
     }))
 }
 
@@ -206,6 +206,17 @@ mod tests {
             let players = players.iter().filter(|p| ids.contains(&p.steam_uid.parse().unwrap())).cloned().collect();
             Ok(Said { league: Some(league.clone()), players })
         }))
+    }
+
+    #[test]
+    fn a_site_is_asked_about_the_players_with_a_token() {
+        let (base, asked) = crate::testing::answering("200 OK", r#"{"league":"ETF2L","players":[]}"#);
+        let site = site(&base, Arc::new(Keys::random()));
+        assert_eq!((site.ask)(&[5, 6]).unwrap().league.as_deref(), Some("ETF2L"));
+        let asked = lock(&asked);
+        let first = asked[0].lines().next().unwrap().replace("%2C", ",");
+        assert!(first.starts_with("GET /league_players?steam_uids=5,6 "), "{first}");
+        assert!(asked[0].contains("authorization: bearer "), "{}", asked[0]);
     }
 
     #[test]

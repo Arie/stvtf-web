@@ -73,6 +73,38 @@ pub(crate) fn watch(w: &watch::Watch, stop: &AtomicBool, emit: &mut dyn FnMut(Li
     Ok(())
 }
 
+/// A web server that answers every request with `status` (its line's rest, and any headers) and
+/// `body`; says each request whole, headers in lower case.
+pub(crate) fn answering(status: &'static str, body: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+    use std::io::{BufRead, Read, Write};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for mut conn in listener.incoming().flatten() {
+            let mut reader = std::io::BufReader::new(&conn);
+            let (mut request, mut line, mut length) = (String::new(), String::new(), 0);
+            reader.read_line(&mut request).unwrap();
+            while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                let lower = line.to_ascii_lowercase();
+                if let Some(n) = lower.strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap_or(0);
+                }
+                request.push_str(&lower);
+                line.clear();
+            }
+            let mut sent = vec![0; length];
+            reader.read_exact(&mut sent).unwrap();
+            request.push_str(&String::from_utf8_lossy(&sent));
+            lock(&log).push(request);
+            let answer = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = conn.write_all(answer.as_bytes());
+        }
+    });
+    (base, asked)
+}
+
 /// A web server with these files; says what it was asked for. Answers until the tests end.
 pub(crate) fn web_server(files: Vec<(&'static str, Vec<u8>)>) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

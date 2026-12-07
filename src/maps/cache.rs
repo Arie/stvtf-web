@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use serde::de::IgnoredAny;
@@ -70,7 +70,8 @@ fn built_from_bsp(fastdl: Option<&str>, cache: &Path, name: &str, build: impl Fn
     let Some(fastdl) = fastdl else { bail!("cannot find {name}.bsp in the cache") };
     let mut data = Vec::new();
     // One byte over the limit tells a map that is too big from one that just fits.
-    ureq::get(&format!("{fastdl}{name}.bsp")).timeout(MAP_WITHIN).call()?.into_reader().take(MAX_BSP + 1).read_to_end(&mut data)?;
+    let answer = ureq::get(format!("{fastdl}{name}.bsp")).config().timeout_global(Some(MAP_WITHIN)).build().call();
+    answer.with_context(|| format!("cannot download {name}.bsp"))?.into_body().into_reader().take(MAX_BSP + 1).read_to_end(&mut data)?;
     if data.len() as u64 > MAX_BSP {
         bail!("cannot take {name}.bsp: over {} MiB", MAX_BSP >> 20);
     }
@@ -275,11 +276,13 @@ fn demostf_from(demostf: Option<&str>, cache: &Path, file: &str) -> Result<Vec<u
         bail!("cannot find that overview");
     }
     let mut body = Vec::new();
-    let fetched = ureq::get(&format!("{demostf}{remote}"))
-        .timeout(OVERVIEW_WITHIN)
+    let fetched = ureq::get(format!("{demostf}{remote}"))
+        .config()
+        .timeout_global(Some(OVERVIEW_WITHIN))
+        .build()
         .call()
-        .map_err(anyhow::Error::from)
-        .and_then(|r| Ok(r.into_reader().take(MAX_OVERVIEW + 1).read_to_end(&mut body)?));
+        .with_context(|| format!("cannot fetch {file}"))
+        .and_then(|r| Ok(r.into_body().into_reader().take(MAX_OVERVIEW + 1).read_to_end(&mut body)?));
     match fetched {
         Ok(n) if n as u64 <= MAX_OVERVIEW => {
             write_atomic(&path, &body)?;
