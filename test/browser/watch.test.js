@@ -1543,6 +1543,7 @@ test("a flight flown in the picture after a count is a camera's move", async () 
     page.evaluate(() =>
       ["cam-z", "cam-aim-z"].map(id => Number(/** @type {HTMLInputElement} */ (document.getElementById(id)).value)),
     );
+  // A hidden badge keeps the last flight's text and class: the waits ask for a shown one.
   // In a browser that does not let the picture hold the pointer (one inside the game), R begins a
   // flight and ends it; Esc ends it too, and a click in the picture still aims.
   await page.evaluate(() => {
@@ -1552,7 +1553,7 @@ test("a flight flown in the picture after a count is a camera's move", async () 
   for (const stop of [() => page.keyboard.press("r"), () => page.keyboard.press("Escape")]) {
     await page.focus("#cam-view");
     await page.keyboard.press("r");
-    await until(page, () => document.getElementById("cam-badge").classList.contains("rec"));
+    await until(page, () => document.querySelector("#cam-badge.rec:not([hidden])") !== null);
     await page.focus("#cam-view");
     await page.keyboard.down("w");
     await page.waitForTimeout(900);
@@ -1568,13 +1569,17 @@ test("a flight flown in the picture after a count is a camera's move", async () 
   // With the pointer locked to the picture, recording starts after a count; releasing the lock (Esc)
   // during the count cancels it.
   await page.click("#cam-rec");
-  await until(page, () => /^[123]$/.test(document.getElementById("cam-badge").textContent ?? ""));
+  await until(
+    page,
+    () =>
+      document.pointerLockElement && /^[123]$/.test(document.querySelector("#cam-badge:not([hidden])")?.textContent),
+  );
   assert.equal(await page.textContent("#cam-rec"), "Cancel (R)");
   await page.evaluate(() => document.exitPointerLock());
   await until(page, () => document.getElementById("cam-badge").hidden);
   assert.equal(await page.textContent("#cam-rec"), "● Record (R)");
   await page.click("#cam-rec");
-  await until(page, () => document.getElementById("cam-badge").classList.contains("rec"));
+  await until(page, () => document.querySelector("#cam-badge.rec:not([hidden])") !== null);
   assert.equal(await page.textContent("#cam-rec"), "■ Stop (R)");
   // Flown forward for a second and a half, looking round with the mouse; a click ends it.
   await page.keyboard.down("w");
