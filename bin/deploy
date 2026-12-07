@@ -27,7 +27,7 @@ export VERSION=$version
 # image. The deploy itself succeeded if the app runs this version.
 deploy() {
   kamal deploy --skip-push -d "$1" && return
-  if kamal app version -d "$1" 2>/dev/null | grep -qxF "$version"; then
+  if grep -qxF "$version" < <(kamal app version -d "$1" 2>/dev/null); then
     echo "$1: runs $version; Kamal's clean-up failed (the relay's image is in use)" >&2
   else
     return 1
