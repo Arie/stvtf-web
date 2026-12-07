@@ -23,7 +23,7 @@ env:
   RUSTDOCFLAGS: -D warnings
   # The stvtf commit Cargo.lock was made against: the builds are --locked, so another commit's
   # dependencies would fail them. Bumped with Cargo.lock (docs/development.md, Checks).
-  STVTF_REV: 2a4a1127b856004698ce4fc458adc1cab9c62eaa
+  STVTF_REV: 9562226fb9b5258b6a89720506d75f06a739154e
 
 # Each job runs its checks through script/test, which runs them all locally.
 # Cargo.toml depends on stvtf as `../stvtf`, so both repositories are checked out
@@ -56,7 +56,7 @@ jobs:
         with:
           path: stvtf-web
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -73,11 +73,11 @@ jobs:
         with:
           path: stvtf-web
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           working_directory: stvtf-web
-          # Pinned: left to pick, it took 2026.11.4, whose .tar.zst GitHub answers with a 504.
-          version: 2026.11.3
+          # Pinned: left to pick, mise-action once took a release whose download answered 504.
+          version: 2026.12.5
       - run: script/test -v -t shellcheck,actionlint,zizmor,hadolint,sizes
 
   clippy:
@@ -152,7 +152,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: stvtf-web
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -187,7 +187,7 @@ jobs:
           ssh-key: ${{ secrets.STVMAP_DEPLOY_KEY }}
           persist-credentials: false
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-deny
       - run: script/test -v -t cargo-deny

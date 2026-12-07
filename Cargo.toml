@@ -15,7 +15,7 @@ anyhow = "1"
 lzma-rs = "0.3"
 ureq = "2"
 aes-gcm = "0.10"
-base64 = "0.22"
+base64 = "0.23"
 flate2 = "1"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 governor = { version = "0.10.4", default-features = false, features = ["std"] }
