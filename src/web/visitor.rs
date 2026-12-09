@@ -31,6 +31,9 @@ pub(super) struct Who {
     pub(super) key: String,
     pub(super) cookie: Option<String>,
     pub(super) user: Option<token::User>,
+    /// Signed in: the guest cookie this browser had before, if any, whose rights in rooms go to
+    /// the Steam id (see `Room::signed_in`).
+    pub(super) guest: Option<String>,
 }
 
 impl Who {
@@ -38,7 +41,7 @@ impl Who {
     pub(super) fn new_guest(app: &App) -> Who {
         let g = sessions::random_id();
         let cookie = set_cookie(app, GUEST_COOKIE, &g, GUEST_FOR.as_secs());
-        Who { key: g, cookie: Some(cookie), user: None }
+        Who { key: g, cookie: Some(cookie), user: None, guest: None }
     }
 }
 

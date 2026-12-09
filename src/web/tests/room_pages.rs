@@ -64,6 +64,20 @@ fn someone_signed_in_is_their_steam_id_in_a_room_and_a_streamer_makes_themselves
 }
 
 #[test]
+fn a_guest_admin_who_signs_in_stays_admin_and_owner() {
+    let (app, key, _dir) = site_app();
+    let (page, guest) = open_room(&app);
+    let user = signed_in(&app, &key, r#"{"uid":"7656","name":"Arie","streamer":false}"#);
+    // Another browser, signed in as the same user, is no admin: it had no guest here.
+    assert!(get(&app, &format!("{page}me"), &user).contains(r#""admin":false"#));
+    let both = format!("{user}; {guest}");
+    assert!(get(&app, &format!("{page}me"), &both).contains(r#""admin":true"#));
+    assert!(get(&app, &format!("{page}me"), &user).contains(r#""admin":true"#), "the Steam id is admin now, anywhere");
+    assert!(get(&app, &format!("{page}me"), &guest).contains(r#""admin":false"#), "the guest is no more");
+    assert!(post(&app, "/w/demo/room", &user, "").contains(&format!(r#""page":"{page}""#)), "and owns it");
+}
+
+#[test]
 fn opening_a_room_again_is_back_to_ones_own() {
     let (app, _dir) = demo_app();
     let (page, cookie) = open_room(&app);
@@ -234,7 +248,7 @@ fn cameras_are_placed_by_streamers_and_a_rooms_admin_puts_its_relay_at_one() {
     let (page, owner) = open_room(&app);
     let me = get(&app, &format!("{page}me"), &owner);
     assert!(me.contains(r#""cameras":false"#), "{me}");
-    assert!(get(&app, &format!("{page}me"), &format!("{owner}; {caster}")).contains(r#""cameras":true"#));
+    assert!(get(&app, &format!("{page}me"), &caster).contains(r#""cameras":true"#));
     let spot = r#"{"pos":[735,424,1348],"aim":[0,0,428]}"#;
     assert!(post(&app, &format!("{page}camera"), "", spot).starts_with("HTTP/1.1 403"));
     assert!(post(&app, &format!("{page}camera"), &owner, r#"{"pos":[1,1,1]}"#).starts_with("HTTP/1.1 400"));

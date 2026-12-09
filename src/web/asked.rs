@@ -88,12 +88,13 @@ impl FromRequestParts<Shared> for Who {
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, StatusCode> {
         let Ok(jar) = CookieJar::from_request_parts(parts, app).await;
         let user = app.keys.as_ref().zip(jar.get(USER_COOKIE)).and_then(|(k, c)| k.kept(c.value(), unix_now()));
+        let guest = jar.get(GUEST_COOKIE).map(cookie::Cookie::value).filter(|g| sessions::is_id(g)).map(str::to_string);
         if let Some(user) = user {
             crate::report::user(&user.uid);
-            return Ok(Who { key: steam_key(&user.uid), cookie: None, user: Some(user) });
+            return Ok(Who { key: steam_key(&user.uid), cookie: None, user: Some(user), guest });
         }
-        if let Some(g) = jar.get(GUEST_COOKIE).map(cookie::Cookie::value).filter(|g| sessions::is_id(g)) {
-            return Ok(Who { key: g.to_string(), cookie: None, user: None });
+        if let Some(g) = guest {
+            return Ok(Who { key: g, cookie: None, user: None, guest: None });
         }
         Ok(Who::new_guest(app))
     }

@@ -151,6 +151,25 @@ impl People {
         Ok(())
     }
 
+    /// `guest` signed in as `to`: their admin rights and ownership go with them, and they are
+    /// the same person (number, name, ink) unless `to` is known here already. Whether anything
+    /// was carried over: a guest who is no admin has nothing to carry.
+    pub(crate) fn hand_over(&mut self, guest: &str, to: &str) -> bool {
+        if guest == to || !self.admins.remove(guest) {
+            return false;
+        }
+        self.admins.insert(to.to_string());
+        if self.owner == guest {
+            self.owner = to.to_string();
+        }
+        if let Some(person) = self.by_guest.remove(guest)
+            && !self.by_guest.contains_key(to)
+        {
+            self.by_guest.insert(to.to_string(), Person { signed: false, ..person });
+        }
+        true
+    }
+
     pub(crate) fn is_admin(&self, guest: &str) -> bool {
         self.admins.contains(guest)
     }
@@ -259,6 +278,35 @@ mod tests {
         assert_eq!(shown[0].steamid.as_deref(), Some("7656"));
         p.make_admin("steam:7656");
         assert!(p.is_admin("steam:7656"));
+    }
+
+    #[test]
+    fn signing_in_carries_a_guests_admin_rights_and_ownership_over() {
+        let mut p = People::new("owner");
+        p.join("owner", Some("coach"), None);
+        let a = p.id("a");
+        p.set_admin("owner", a, true).unwrap();
+        p.id("viewer");
+        assert!(p.hand_over("owner", "steam:1"));
+        assert!(p.is_owner("steam:1") && p.is_admin("steam:1"));
+        assert!(!p.is_owner("owner") && !p.is_admin("owner"));
+        assert_eq!(p.id("steam:1"), 1, "the same person, signed in");
+        assert!(p.hand_over("a", "steam:2"));
+        assert!(p.is_admin("steam:2") && !p.is_admin("a"));
+        assert!(!p.hand_over("viewer", "steam:3"), "a viewer has nothing to carry over");
+        assert!(!p.is_admin("steam:3"));
+        assert!(!p.hand_over("nobody", "steam:4"));
+    }
+
+    #[test]
+    fn signing_in_where_already_known_keeps_the_signed_in_person() {
+        let mut p = People::new("owner");
+        p.join("steam:1", None, Some("Arie"));
+        let signed = p.id("steam:1");
+        assert!(p.hand_over("owner", "steam:1"));
+        assert_eq!(p.id("steam:1"), signed);
+        assert!(p.is_owner("steam:1") && p.is_admin("steam:1"));
+        assert!(!p.by_guest.contains_key("owner"), "the guest is gone");
     }
 
     #[test]

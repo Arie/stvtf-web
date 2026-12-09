@@ -52,7 +52,7 @@ pub(super) fn open_room(v: &Visit, sessions: &Sessions, m: &Arc<Session>, open: 
     };
     // Where its opener was watching, if they say: it starts there.
     let start = from.and_then(|w| Some(StartAt { at: w.at?, speed: 1.0, paused: w.paused }));
-    let Who { key: guest, cookie, user } = v.who.clone();
+    let Who { key: guest, cookie, user, .. } = v.who.clone();
     // The visitor already has a room on it: back to that.
     if let Some(room) = app.rooms.owned(m, &guest) {
         return opened(app, &room.id, cookie.as_deref());
@@ -115,7 +115,13 @@ pub(super) struct RoomAt {
 /// Room `id`, if it is still open; else an early answer that it has closed.
 pub(super) fn found(v: &Visit, id: &str) -> Result<Arc<Room>, Early> {
     match v.app.rooms.get(id, v.sessions()?) {
-        Some(room) => Ok(room),
+        Some(room) => {
+            // Signed in on this browser since: what its guest could do here, they can.
+            if let Some(guest) = v.who.guest.as_deref().filter(|_| v.who.user.is_some()) {
+                room.signed_in(guest, &v.who.key);
+            }
+            Ok(room)
+        }
         None => Err((StatusCode::NOT_FOUND, "That room has closed.").into_response().into()),
     }
 }

@@ -380,6 +380,15 @@ impl Room {
         self.announce_people(people);
     }
 
+    /// `guest` signed in as `key`: their rights here go with them.
+    pub(crate) fn signed_in(&self, guest: &str, key: &str) {
+        let people = &mut self.inner().people;
+        if people.hand_over(guest, key) {
+            tracing::info!("room {}: a guest admin signed in", crate::matches::sessions::logged(&self.id));
+            self.announce_people(people);
+        }
+    }
+
     pub(crate) fn set_ink(&self, guest: &str, ink: &str) -> Result<()> {
         let people = &mut self.inner().people;
         people.set_ink(guest, ink)?;

@@ -178,7 +178,7 @@ pub(super) struct Rewind {
 /// A viewer of match `m` goes back in time: a private playback, theirs alone, from where they say.
 pub(super) fn rewind(v: &Visit, m: &Arc<Session>, r: &Rewind) -> Response {
     let Some(recording) = m.ready() else { return (StatusCode::CONFLICT, "No timeline yet.").into_response() };
-    let (app, Who { key: guest, cookie, user }) = (&v.app, v.who.clone());
+    let (app, Who { key: guest, cookie, user, .. }) = (&v.app, v.who.clone());
     let by = counted(user.as_ref(), None, v.client);
     match app.rooms.open_private(m, recording, &guest, StartAt { at: r.at, speed: r.speed.unwrap_or(1.0), paused: r.paused }, by.as_deref())
     {
