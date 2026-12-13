@@ -32,7 +32,7 @@ A missing program skips its check locally and fails it in CI. Warnings fail CI.
 
 CI (`.github/workflows/ci.yml`) runs `script/test` on every push to `main`, every pull request,
 and weekly for advisories. It checks out `Arie/stvtf` beside this repository for the `../stvtf`
-dependency, with the deploy key in `STVMAP_DEPLOY_KEY`.
+dependency. stvtf is public, so that checkout needs no key.
 
 CI builds against one stvtf commit, `STVTF_REV` in `ci.yml`, not stvtf's latest: `Cargo.lock`
 here lists stvtf's dependencies, so a newer stvtf with other dependencies would fail every build.
