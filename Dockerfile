@@ -12,8 +12,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked && cp target/release/stvtf-web /usr/local/bin/
 
 FROM debian:trixie-slim
-RUN useradd --system --home /data stvtf && mkdir -p /data && chown stvtf /data
-# The relays run as a user of their own (an id no host account has). /relay is theirs to write,
+# An id no host account has: files in the volumes are nobody's on the host.
+RUN groupadd --system --gid 52100 stvtf && \
+    useradd --system --uid 52100 --gid 52100 --home /data stvtf && \
+    mkdir -p /data && chown stvtf /data
+# The relays run as a user of their own. /relay is theirs to write,
 # in stv.tf's group so it reaches their socket there.
 RUN groupadd --system --gid 52101 stvtf-relay && \
     useradd --system --uid 52101 --gid 52101 --home /relay stvtf-relay && \

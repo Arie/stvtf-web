@@ -160,10 +160,13 @@ has an address, and no names are sent.
 The rooms' TF2 relays run apart from the app, as the Kamal accessory `relay`
 (`stvtf-web --relay-daemon /relay/relay.sock …`, same image). A deploy leaves them be: TF2 clients
 stay connected and the new app picks the relays up over `/relay/relay.sock` (`--relay-socket`).
-They run as a user of their own (`stvtf-relay`, 52101), without capabilities, on a read-only
-filesystem, in the host's `serveme-stvtf.slice` (whose egress serveme.tf's firewall limits). They
-read the demos in the app's `stvtf-cache` volume, mounted read-only, and write only to their own
-`stvtf-relay` volume at `/relay`, which the app mounts read-only for the socket.
+The app runs as `stvtf` (52100), the relays as `stvtf-relay` (52101): ids no host account has.
+The relays run without capabilities, on a read-only filesystem, in the host's
+`serveme-stvtf.slice` (whose egress serveme.tf's firewall limits). They read the demos in the
+app's `stvtf-cache` volume, mounted read-only, and write only to their own `stvtf-relay` volume
+at `/relay`, which the app mounts read-only for the socket.
+TF2 clients are told to download maps from `https://fastdl.serveme.tf`, whatever the server or
+demo watched says.
 A room watched only in TF2 survives a deploy too.
 
 Restarting the relays (`bin/relays`) keeps their TF2 clients: told to stop, the relay process
