@@ -92,7 +92,7 @@ for d in "${regions[@]}"; do
     echo "$d: relays are current ($tag), left"
     continue
   fi
-  clients=$(kamal accessory exec relay -d "$d" --reuse -q 'stvtf-web --relay-clients /data/relay.sock' 2>/dev/null | grep -o '"clients":[0-9]*' | cut -d: -f2 || true)
+  clients=$(kamal accessory exec relay -d "$d" --reuse -q 'stvtf-web --relay-clients /relay/relay.sock' 2>/dev/null | grep -o '"clients":[0-9]*' | cut -d: -f2 || true)
   if ! $now && [[ -z $clients ]]; then
     echo "$d: relays ($tag) cannot hand TF2 clients over, left: --now restarts them" >&2
     status=1

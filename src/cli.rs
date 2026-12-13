@@ -461,8 +461,8 @@ mod tests {
 
     #[test]
     fn every_production_command_line_parses() {
-        let web = "--public --max-matches 5 --demo /data/demo.jsonl.gz --sessions /data/sessions --logs /data/logs --home https://au.serveme.tf/stv --relay-socket /data/relay.sock";
-        let relays = "--logs /data/logs --relay-daemon /data/relay.sock --relay-ports 28100-28103 --relay-host direct.au.serveme.tf";
+        let web = "--public --max-matches 5 --demo /data/demo.jsonl.gz --sessions /data/sessions --logs /data/logs --home https://au.serveme.tf/stv --relay-socket /relay/relay.sock";
+        let relays = "--logs /relay/logs --relay-daemon /relay/relay.sock --relay-ports 28100-28103 --relay-host direct.au.serveme.tf";
         for line in [web, relays] {
             assert!(options(&line.split(' ').collect::<Vec<_>>()).is_ok(), "{line}");
         }

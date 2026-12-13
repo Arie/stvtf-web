@@ -13,6 +13,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 FROM debian:trixie-slim
 RUN useradd --system --home /data stvtf && mkdir -p /data && chown stvtf /data
+# The relays run as a user of their own (an id no host account has). /relay is theirs to write,
+# in stv.tf's group so it reaches their socket there.
+RUN groupadd --system --gid 52101 stvtf-relay && \
+    useradd --system --uid 52101 --gid 52101 --home /relay stvtf-relay && \
+    mkdir -p /relay && chown stvtf-relay:stvtf /relay && chmod 2750 /relay
 COPY --from=build /usr/local/bin/stvtf-web /usr/local/bin/stvtf-web
 COPY stvtf-web/backpack /usr/share/stvtf/backpack
 USER stvtf

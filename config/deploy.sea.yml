@@ -1,7 +1,7 @@
 servers:
   web:
     hosts: [direct.sea.serveme.tf]
-    cmd: "--public --demo /data/demo.jsonl.gz --sessions /data/sessions --logs /data/logs --home https://sea.serveme.tf/stv --relay-socket /data/relay.sock"
+    cmd: "--public --demo /data/demo.jsonl.gz --sessions /data/sessions --logs /data/logs --home https://sea.serveme.tf/stv --relay-socket /relay/relay.sock"
     options:
       # Caps the damage of a runaway map build, so it cannot take serveme.tf down with it.
       memory: 1g
@@ -17,7 +17,7 @@ accessories:
   relay:
     image: ghcr.io/arie/stvtf:<%= ENV["VERSION"] %>
     host: direct.sea.serveme.tf
-    cmd: "--logs /data/logs --relay-daemon /data/relay.sock --relay-ports 28100-28119 --relay-host direct.sea.serveme.tf"
+    cmd: "--logs /relay/logs --relay-daemon /relay/relay.sock --relay-ports 28100-28119 --relay-host direct.sea.serveme.tf"
     env:
       clear:
         STVTF_REGION: sea
@@ -25,8 +25,10 @@ accessories:
         SENTRY_ENVIRONMENT: production
       secret:
         - SENTRY_DSN
+    # It reads the demos it plays in stv.tf's volume, and writes only its own.
     volumes:
-      - stvtf-cache:/data
+      - stvtf-cache:/data:ro
+      - stvtf-relay:/relay
     # On the host's network: Docker takes seconds to unpublish and publish the ports at a
     # restart, with the TF2 clients waiting.
     network: host
@@ -34,6 +36,7 @@ accessories:
       memory: 1g
       # serveme.tf's egress filter on the host confines what runs in this slice.
       cgroup-parent: serveme-stvtf.slice
+      user: stvtf-relay
       cap-drop: ALL
       security-opt: no-new-privileges
       read-only: true

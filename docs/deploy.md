@@ -126,8 +126,8 @@ these files leaves them be.
 What the app and the relays say of themselves is on the containers' own logs
 (`kamal app logs -d REGION`, or `kamal logs -d REGION` to follow them, and
 `kamal accessory logs relay -d REGION`), which go with the container at the next deploy, and with
-`--logs /data/logs` (every region has it) in files there too: `web.<date>.log` and
-`relay.<date>.log`, a new one each day (UTC) and a week of them kept, each line with its time.
+`--logs` (every region has it) in files too: `/data/logs/web.<date>.log` and
+`/relay/logs/relay.<date>.log`, a new one each day (UTC) and a week of them kept, each line with its time.
 `RUST_LOG` says how much is said (default `info`; `RUST_LOG=info,tower_http=debug` adds a line
 for each request).
 They say when a match, a room or a relay starts and ends, who joined a room (by Steam id when
@@ -135,7 +135,7 @@ signed in), and of each relay (by its port) the TF2 clients that came and went (
 address without its end), why they left, and every jump and pause.
 
 ```
-kamal app exec -d na --reuse 'tail -200 /data/logs/relay.$(date -u +%F).log'
+kamal app exec -d na --reuse 'tail -200 /relay/logs/relay.$(date -u +%F).log'
 ```
 
 ## Faults
@@ -158,12 +158,16 @@ has an address, and no names are sent.
 ## Relays
 
 The rooms' TF2 relays run apart from the app, as the Kamal accessory `relay`
-(`stvtf-web --relay-daemon /data/relay.sock …`, same image). A deploy leaves them be: TF2 clients
-stay connected and the new app picks the relays up over `/data/relay.sock` (`--relay-socket`).
+(`stvtf-web --relay-daemon /relay/relay.sock …`, same image). A deploy leaves them be: TF2 clients
+stay connected and the new app picks the relays up over `/relay/relay.sock` (`--relay-socket`).
+They run as a user of their own (`stvtf-relay`, 52101), without capabilities, on a read-only
+filesystem, in the host's `serveme-stvtf.slice` (whose egress serveme.tf's firewall limits). They
+read the demos in the app's `stvtf-cache` volume, mounted read-only, and write only to their own
+`stvtf-relay` volume at `/relay`, which the app mounts read-only for the socket.
 A room watched only in TF2 survives a deploy too.
 
 Restarting the relays (`bin/relays`) keeps their TF2 clients: told to stop, the relay process
-writes each room's clients to `/data/relay.handover` (their connections, and all they were sent
+writes each room's clients to `/relay/relay.handover` (their connections, and all they were sent
 since they signed on), and the next takes them in on the same ports within 25 s. They see a pause
 of some seconds and a full update, no reconnect; a room that moved to another demo meanwhile
 signs its clients on again, connected still. A client in its signon or a transfer at that moment

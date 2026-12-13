@@ -41,8 +41,9 @@
 //! alone for [`AWAY`].
 
 use std::collections::HashMap;
-use std::fs::File;
+use std::fs::{File, Permissions};
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -288,6 +289,8 @@ pub(crate) fn serve(socket: &Path, relays: &Arc<Relays>, lease: Duration, stop: 
         drop(warm);
     });
     let listener = UnixListener::bind(socket).with_context(|| format!("cannot listen on {}", socket.display()))?;
+    // stv.tf may run as another user, in the socket's group.
+    std::fs::set_permissions(socket, Permissions::from_mode(0o660))?;
     tracing::info!("relays at {}", socket.display());
     let (leaving, file) = (rooms.clone(), handed_at(socket));
     std::thread::spawn(move || hand_over_on_stop(&leaving, &file, stop));

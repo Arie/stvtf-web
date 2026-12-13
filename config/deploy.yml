@@ -55,6 +55,8 @@ env:
 # copied in with `docker cp`), and the rendered map overviews in cache/rendered/ (docs/deploy.md, Docker).
 volumes:
   - stvtf-cache:/data
+  # The relays' own (deploy.REGION.yml), for their socket.
+  - stvtf-relay:/relay:ro
 
 ssh:
   user: kamal
