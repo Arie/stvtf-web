@@ -23,8 +23,10 @@ own() { "$1" "$2" | grep -vxFf <("$1" "$(field '{{.Config.Image}}' "$2")") || tr
 # environment (compared apart): a difference is a setting the copy below missed.
 settings() {
   # Docker says null for a limit never set on a container it ran, false on one only created.
+  # Docker keeps the volumes of one made with several in any order: they are compared sorted.
   docker inspect -f '{{json .HostConfig}} {{json .Config.Cmd}} {{json .Config.Entrypoint}} {{json .Config.User}} {{json .Config.WorkingDir}}' "$1" |
-    sed 's/"OomKillDisable":null/"OomKillDisable":false/'
+    sed 's/"OomKillDisable":null/"OomKillDisable":false/; s/"Binds":\[[^]]*\]/"Binds":[]/'
+  lines .HostConfig.Binds "$1" | sort
   own labels "$1"
 }
 # A message; the session it goes to may be gone.
