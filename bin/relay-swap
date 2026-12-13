@@ -88,6 +88,21 @@ memory=$(field '{{.HostConfig.Memory}}')
 [[ $memory != 0 ]] && args+=(--memory "$memory")
 cgroup=$(field '{{.HostConfig.CgroupParent}}')
 [[ -n $cgroup ]] && args+=(--cgroup-parent "$cgroup")
+pids=$(field '{{json .HostConfig.PidsLimit}}')
+[[ $pids != null && $pids != 0 ]] && args+=(--pids-limit "$pids")
+[[ $(field '{{.HostConfig.ReadonlyRootfs}}') == true ]] && args+=(--read-only)
+while IFS= read -r line; do
+  [[ -n $line ]] && args+=(--cap-drop "$line")
+done < <(lines .HostConfig.CapDrop)
+while IFS= read -r line; do
+  [[ -n $line ]] && args+=(--cap-add "$line")
+done < <(lines .HostConfig.CapAdd)
+while IFS= read -r line; do
+  [[ -n $line ]] && args+=(--security-opt "$line")
+done < <(lines .HostConfig.SecurityOpt)
+while IFS='|' read -r path opts; do
+  [[ -n $path ]] && args+=(--tmpfs "$path${opts:+:$opts}")
+done < <(field '{{range $p, $o := .HostConfig.Tmpfs}}{{$p}}|{{$o}}{{println}}{{end}}')
 while IFS= read -r line; do
   [[ -n $line ]] && args+=(--label "$line")
 done < <(own labels "$old")

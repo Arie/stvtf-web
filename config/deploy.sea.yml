@@ -34,6 +34,10 @@ accessories:
       memory: 1g
       # serveme.tf's egress filter on the host confines what runs in this slice.
       cgroup-parent: serveme-stvtf.slice
+      cap-drop: ALL
+      security-opt: no-new-privileges
+      read-only: true
+      pids-limit: 512
 
 # stv.tf (Europe) keeps who is who in a team's voice channel, for every region: this region
 # sends it what people set on its pages, and uses what it knows.
