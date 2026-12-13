@@ -49,3 +49,5 @@ accessories:
     network: host
     options:
       memory: 1g
+      # serveme.tf's egress filter on the host confines what runs in this slice.
+      cgroup-parent: serveme-stvtf.slice

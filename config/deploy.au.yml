@@ -32,6 +32,8 @@ accessories:
     network: host
     options:
       memory: 256m
+      # serveme.tf's egress filter on the host confines what runs in this slice.
+      cgroup-parent: serveme-stvtf.slice
 
 # stv.tf (Europe) keeps who is who in a team's voice channel, for every region: this region
 # sends it what people set on its pages, and uses what it knows.

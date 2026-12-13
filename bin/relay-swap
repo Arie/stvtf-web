@@ -84,6 +84,8 @@ user=$(field '{{.Config.User}}')
 [[ $user != "$(docker image inspect -f '{{.Config.User}}' "$was")" ]] && args+=(--user "$user")
 memory=$(field '{{.HostConfig.Memory}}')
 [[ $memory != 0 ]] && args+=(--memory "$memory")
+cgroup=$(field '{{.HostConfig.CgroupParent}}')
+[[ -n $cgroup ]] && args+=(--cgroup-parent "$cgroup")
 while IFS= read -r line; do
   [[ -n $line ]] && args+=(--label "$line")
 done < <(own labels "$old")
