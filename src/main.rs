@@ -44,7 +44,7 @@ fn main() -> Result<()> {
     let options = Options::parse_from(std::env::args().skip(1)).unwrap_or_else(|e| e.exit());
     let _told = report::start(if options.relay_daemon.is_some() { "relay" } else { "web" }, options.region.as_deref());
     watch::stop_on_ctrl_c(&STOP)?;
-    keep_log(&options);
+    let _logs = keep_log(&options);
     if let Some(served) = relay_process(&options, &STOP) {
         return served;
     }

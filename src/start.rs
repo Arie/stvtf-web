@@ -184,9 +184,9 @@ pub(super) fn relays(options: &Options, stored: bool) -> Result<Option<Arc<Pool>
     })
 }
 
-/// Logs to stderr and, with `--logs`, to files per process.
-pub(super) fn keep_log(options: &Options) {
-    super::log::start(options.logs.as_deref(), if options.relay_daemon.is_some() { "relay" } else { "web" });
+/// Logs to stderr and, with `--logs`, to files per process; and to the collector, if there is one.
+pub(super) fn keep_log(options: &Options) -> super::log::Collected {
+    super::log::start(options.logs.as_deref(), if options.relay_daemon.is_some() { "relay" } else { "web" }, options.region.as_deref())
 }
 
 /// Runs the relay process if `options` ask for it (`--relay-daemon`): it serves only the relays,

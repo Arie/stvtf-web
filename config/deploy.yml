@@ -45,6 +45,8 @@ env:
     # region (STVTF_REGION).
     SENTRY_RELEASE: <%= ENV["VERSION"] %>
     SENTRY_ENVIRONMENT: production
+    # Logs go to the host's collector, which sends them to SigNoz over Tailscale.
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://host.docker.internal:4318
   secret:
     - STVTF_TOKEN_KEY
     - STVTF_VOICE_KEY
