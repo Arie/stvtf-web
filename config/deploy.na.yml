@@ -24,7 +24,7 @@ accessories:
       clear:
         STVTF_REGION: na
         # The host's collector, on the host's own network.
-        OTEL_EXPORTER_OTLP_ENDPOINT: http://localhost:4318
+        OTEL_EXPORTER_OTLP_ENDPOINT: http://127.0.0.1:4318
         SENTRY_RELEASE: <%= ENV["VERSION"] %>
         SENTRY_ENVIRONMENT: production
       secret:
