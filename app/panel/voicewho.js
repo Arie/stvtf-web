@@ -154,7 +154,11 @@ export function whoEvents(list, redraw) {
       [typing, typedId, refused] = [id, "", ""];
       return redraw();
     }
-    if (select.value !== "kept") putOn(id, select.value === "none" ? {} : { player: Number(select.value) }, redraw);
+    if (select.value === "kept") return;
+    if (select.value === "none") return putOn(id, {}, redraw);
+    // By Steam ID: the page may show another moment than the one stv.tf is at, where they are not.
+    const steamid = state.players.get(Number(select.value))?.steamid ?? "";
+    putOn(id, steamid.startsWith("[U:") ? { steamid } : { player: Number(select.value) }, redraw);
   });
   list.addEventListener("input", e => {
     const input = /** @type {HTMLInputElement} */ (e.target);

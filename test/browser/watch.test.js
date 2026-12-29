@@ -1084,7 +1084,9 @@ test("who is who: those in the channel are put on players, by choice or by Steam
   );
   const three = await page.$eval(`${row(1)} option:nth-child(2)`, (/** @type {HTMLOptionElement} */ o) => o.value);
   await page.selectOption(`${row(1)} select`, three);
-  assert.deepEqual(await sent("voice-match", 1), { discord: "71", player: Number(three) });
+  // By Steam ID, not by number: stv.tf may be at another moment of the match than the page.
+  const steamid = await page.evaluate(id => window.viewState.players.get(id).steamid, Number(three));
+  assert.deepEqual(await sent("voice-match", 1), { discord: "71", steamid });
   await page.click(`${row(2)} [data-action="who-ok:72"]`);
   assert.deepEqual(await sent("voice-match", 2), { discord: "72", steamid: "[U:1:1001]" });
   site.voices = [
