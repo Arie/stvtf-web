@@ -261,7 +261,7 @@ impl Sessions {
         let thread = std::thread::spawn(move || {
             crate::report::tag("match", &player.id);
             let made = made.as_deref().map(|m| m as demostf::Made);
-            if let Err(e) = demostf::play(&player.hub, demo, hz, &|| player.watched(), &player.stop, kept.as_ref(), made, &|gz| {
+            if let Err(e) = demostf::play(&player.hub, demo, hz, &|| player.watched(), &player.stop, kept.as_ref(), made, &*player, &|gz| {
                 *lock(&player.source) = Some(Source::Output(gz));
             }) {
                 tracing::info!("match {} (demo {demo}) gave up: {e:#}", player.label());

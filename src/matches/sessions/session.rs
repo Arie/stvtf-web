@@ -86,6 +86,32 @@ pub(super) enum Source {
 /// How long a voice invite is, in hex digits.
 const INVITE_LEN: usize = 16;
 
+/// A demo's lines go into its recording as they are decoded: the timeline shows meanwhile, and
+/// the output is not read back.
+impl crate::matches::demostf::Decoded for Session {
+    fn begin(&self) {
+        // No `prepare` meanwhile: that would read the output once it is there.
+        self.preparing.store(true, Ordering::Relaxed);
+        *lock(&self.reading) = Some(Arc::new(Recording::default()));
+    }
+
+    fn line(&self, line: &stvtf::output::Stamped, text: &str) {
+        let mut reading = lock(&self.reading);
+        if let Some(Err(e)) = reading.as_ref().map(|r| r.push(line, text)) {
+            fault!("match {}: recording as it is decoded: {e:#}", self.label());
+            *reading = None;
+        }
+    }
+
+    fn end(&self, whole: bool) {
+        // Not whole, or not to play: `prepare` reads what there is of the output, if any.
+        match lock(&self.reading).take() {
+            Some(r) if whole && r.finish(&self.label()).is_ok() => drop(self.recording.set(r)),
+            _ => self.preparing.store(false, Ordering::Relaxed),
+        }
+    }
+}
+
 impl Session {
     /// A session not watched yet; a pinned one is never idle, so never reaped.
     pub(super) fn new(id: String, hub: SharedHub, server: SocketAddr, password: String, owner: Option<String>, pinned: bool) -> Self {

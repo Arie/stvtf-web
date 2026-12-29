@@ -278,6 +278,11 @@ impl Recording {
                 self.push(&stamped, &text)?;
             }
         }
+        self.finish(name)
+    }
+
+    /// All of a recording that is not live is in: `name` is what errors call it.
+    pub(crate) fn finish(&self, name: &str) -> Result<()> {
         let mut inner = lock(&self.inner);
         inner.close()?;
         if !inner.clock.timed {

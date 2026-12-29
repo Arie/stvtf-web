@@ -88,9 +88,31 @@ fn file_url(id: u64, body: &str) -> Result<String> {
 /// and the voice lines that are not in the file, in tick order.
 pub(crate) type Made<'a> = &'a dyn Fn() -> Result<(Vec<u8>, Vec<Voice>)>;
 
+/// Hears a demo's lines as they are decoded: whoever plays it shows its timeline meanwhile, and
+/// need not read the output back.
+pub(crate) trait Decoded {
+    /// Decoding starts.
+    fn begin(&self);
+    /// A line, and its text as kept.
+    fn line(&self, line: &Stamped, text: &str);
+    /// Decoding ended; `whole`: all of the demo was decoded.
+    fn end(&self, whole: bool);
+}
+
+/// Nobody hears the lines.
+#[cfg(test)]
+pub(crate) struct Unheard;
+
+#[cfg(test)]
+impl Decoded for Unheard {
+    fn begin(&self) {}
+    fn line(&self, _: &Stamped, _: &str) {}
+    fn end(&self, _: bool) {}
+}
+
 /// Demo `id` as gzipped stvtf output, with `snapshot_hz` snapshots a second; None when told to
 /// `stop` meanwhile. From what is `kept` of it, else downloaded (or `made`) and decoded (and then
-/// kept): the pages on `hub` hear how far that is.
+/// kept): the pages on `hub` hear how far that is, and `decoded` its lines if it is decoded.
 fn fetch(
     hub: &SharedHub,
     id: u64,
@@ -98,6 +120,7 @@ fn fetch(
     stop: &AtomicBool,
     kept: Option<&DemoFiles>,
     made: Option<Made>,
+    decoded: &dyn Decoded,
 ) -> Result<Option<Vec<u8>>> {
     #[cfg(test)]
     let _held = lock(&HELD);
@@ -124,9 +147,10 @@ fn fetch(
         }
         None => download(&agent, &demo_url(&agent, id)?, id, MAX_DEMO, out, stop, said),
     };
-    fetch_with(hub, id, snapshot_hz, stop, kept, &download, &extra)
+    fetch_with(hub, id, snapshot_hz, stop, kept, &download, &extra, decoded)
 }
 
+#[expect(clippy::too_many_arguments, reason = "a demo's fetch")]
 fn fetch_with(
     hub: &SharedHub,
     id: u64,
@@ -135,6 +159,7 @@ fn fetch_with(
     kept: Option<&DemoFiles>,
     download: Download,
     extra: &Mutex<Vec<Voice>>,
+    decoded: &dyn Decoded,
 ) -> Result<Option<Vec<u8>>> {
     if let Some(output) = kept.and_then(|k| kept_output(k, id)) {
         return Ok(Some(output));
@@ -161,7 +186,10 @@ fn fetch_with(
         Some(file) => std::fs::read(file)?,
         None => in_memory,
     };
-    let output = decode_and_keep(id, &demo, snapshot_hz, std::mem::take(&mut *lock(extra)), kept.zip(file.as_deref()))?;
+    decoded.begin();
+    let output = decode(id, &demo, snapshot_hz, std::mem::take(&mut *lock(extra)), decoded);
+    decoded.end(output.is_ok());
+    let output = keep_decoded(id, output, kept.zip(file.as_deref()))?;
     tracing::info!(
         "demo {id}: {} MiB fetched in {:.1} s, decoded to {} MiB in {:.1} s",
         demo.len() >> 20,
@@ -200,10 +228,9 @@ fn download_to_file(file: &Path, download: Download, said: &mut dyn FnMut(Option
     Ok(true)
 }
 
-/// `demo` decoded, and kept in `kept`'s store, its `file` too where relays play it: a file that
-/// will not decode is not kept to fail again.
-fn decode_and_keep(id: u64, demo: &[u8], snapshot_hz: f32, extra: Vec<Voice>, kept: Option<(&DemoFiles, &Path)>) -> Result<Vec<u8>> {
-    let output = decode(id, demo, snapshot_hz, extra);
+/// A demo's decoded `output` kept in `kept`'s store, its `file` too where relays play it: a file
+/// that will not decode is not kept to fail again.
+fn keep_decoded(id: u64, output: Result<Vec<u8>>, kept: Option<(&DemoFiles, &Path)>) -> Result<Vec<u8>> {
     if let Some((k, file)) = kept {
         if output.is_err() || !k.dem {
             let _ = std::fs::remove_file(file);
@@ -258,18 +285,26 @@ fn download(
 }
 
 /// A demo file as gzipped stvtf output, the `extra` lines (in tick order) among its own at their
-/// ticks.
-fn decode(id: u64, demo: &[u8], snapshot_hz: f32, extra: Vec<Voice>) -> Result<Vec<u8>> {
+/// ticks; `decoded` hears each line as it is written.
+fn decode(id: u64, demo: &[u8], snapshot_hz: f32, extra: Vec<Voice>, decoded: &dyn Decoded) -> Result<Vec<u8>> {
     // The default level: the output is kept for the whole match, and is half the size of the fast
     // level's (a 24-minute demo is under 6 MiB).
-    // Buffered: flate2 runs the compressor on every write, and serde writes a line in many small
-    // pieces.
+    // Buffered: flate2 runs the compressor on every write.
     let mut gz = BufWriter::new(GzEncoder::new(Vec::new(), Compression::default()));
-    let mut written = Ok(());
+    let mut written: Result<()> = Ok(());
+    // A line's text is written once, for the output and for whoever hears it.
+    let mut text = Vec::new();
     let mut write = |line: Line| {
-        if written.is_ok() {
-            written = serde_json::to_writer(&mut gz, &Stamped { line, time: None }).map_err(Into::into).and_then(|()| writeln!(gz));
+        if written.is_err() {
+            return;
         }
+        let stamped = Stamped { line, time: None };
+        text.clear();
+        written = serde_json::to_writer(&mut text, &stamped).map_err(Into::into).and_then(|()| {
+            decoded.line(&stamped, std::str::from_utf8(&text)?);
+            text.push(b'\n');
+            Ok(gz.write_all(&text)?)
+        });
     };
     let mut extra = extra.into_iter().peekable();
     stvtf::decode::demo_file(demo, snapshot_hz, &mut |line| {
@@ -290,7 +325,7 @@ fn decode(id: u64, demo: &[u8], snapshot_hz: f32, extra: Vec<Voice>) -> Result<V
 
 /// Plays demo `id` (demos.tf's, or the one `made`) into `hub` once, holding still while `play`
 /// says nobody watches, until it ends or `stop`; its files are `kept` from one play to the next,
-/// and `keep` gets the output once it is there.
+/// and `keep` gets the output once it is there; `decoded` hears its lines if it is decoded.
 #[expect(clippy::too_many_arguments, reason = "a demo's play")]
 pub(crate) fn play(
     hub: &SharedHub,
@@ -300,9 +335,10 @@ pub(crate) fn play(
     stop: &AtomicBool,
     kept: Option<&DemoFiles>,
     made: Option<Made>,
+    decoded: &dyn Decoded,
     keep: &dyn Fn(Arc<Vec<u8>>),
 ) -> Result<()> {
-    let played = fetch(hub, id, snapshot_hz, stop, kept, made).and_then(|output| match output {
+    let played = fetch(hub, id, snapshot_hz, stop, kept, made, decoded).and_then(|output| match output {
         Some(output) => {
             let output = Arc::new(output);
             keep(output.clone());
@@ -364,8 +400,8 @@ mod tests {
         // Kept already, so nothing is asked of demos.tf: told to stop, it plays none of it.
         let dir = crate::testing::TempDir::new("demostf-stopped");
         let kept = DemoFiles { store: Store { dir: dir.join("store"), keys: None }, dem: false };
-        kept.store.put(&demo_output(1), &decode(1, &recorded(), 20.0, Vec::new()).unwrap()).unwrap();
-        play(&hub, 1, 20.0, &|| true, &AtomicBool::new(true), Some(&kept), None, &drop).unwrap();
+        kept.store.put(&demo_output(1), &decode(1, &recorded(), 20.0, Vec::new(), &Unheard).unwrap()).unwrap();
+        play(&hub, 1, 20.0, &|| true, &AtomicBool::new(true), Some(&kept), None, &Unheard, &drop).unwrap();
         assert_eq!(crate::matches::hub::subscribe(&hub, false).try_iter().count(), 0);
     }
 
@@ -381,8 +417,30 @@ mod tests {
     }
 
     #[test]
+    fn a_demo_is_recorded_as_it_is_decoded_just_as_its_output_reads() {
+        use crate::matches::recording::Recording;
+        struct Heard(Recording);
+        impl Decoded for Heard {
+            fn begin(&self) {}
+            fn line(&self, line: &Stamped, text: &str) {
+                self.0.push(line, text).unwrap();
+            }
+            fn end(&self, _: bool) {}
+        }
+        let heard = Heard(Recording::default());
+        let output = decode(1, &recorded(), 20.0, Vec::new(), &heard).unwrap();
+        heard.0.finish("demo 1").unwrap();
+        let read = Recording::read(GzDecoder::new(output.as_slice()), "demo 1").unwrap();
+        assert!(read.count() > 100 && heard.0.count() == read.count());
+        assert_eq!(serde_json::json!(heard.0.marks(0)), serde_json::json!(read.marks(0)));
+        let (a, b) = (heard.0.watchable(), read.watchable());
+        assert_eq!((a.load, a.start, a.last, a.origin), (b.load, b.start, b.last, b.origin));
+        assert_eq!(heard.0.rounds_in(a.load), read.rounds_in(b.load));
+    }
+
+    #[test]
     fn a_demo_is_kept_as_gzipped_lines_that_play_as_a_match() {
-        let output = decode(1, &recorded(), 20.0, Vec::new()).unwrap();
+        let output = decode(1, &recorded(), 20.0, Vec::new(), &Unheard).unwrap();
         let lines = lines(&output);
         assert!(lines.iter().any(|l| matches!(&l.line, Line::Server(s) if s.map == "tc_hydro")));
         assert!(lines.iter().any(|l| matches!(l.line, Line::Snapshot(_))));
@@ -401,15 +459,16 @@ mod tests {
 
     #[test]
     fn the_snapshot_rate_reaches_the_decoder() {
-        let snapshots =
-            |hz| lines(&decode(1, &recorded(), hz, Vec::new()).unwrap()).iter().filter(|l| matches!(l.line, Line::Snapshot(_))).count();
+        let snapshots = |hz| {
+            lines(&decode(1, &recorded(), hz, Vec::new(), &Unheard).unwrap()).iter().filter(|l| matches!(l.line, Line::Snapshot(_))).count()
+        };
         assert_eq!(snapshots(0.0), 0);
         assert!(snapshots(5.0) < snapshots(20.0));
     }
 
     #[test]
     fn a_file_that_is_no_demo_is_an_error() {
-        let err = decode(7, b"not a demo", 20.0, Vec::new()).unwrap_err();
+        let err = decode(7, b"not a demo", 20.0, Vec::new(), &Unheard).unwrap_err();
         assert!(format!("{err:#}").contains("cannot decode demo 7"), "{err:#}");
     }
 
@@ -468,17 +527,17 @@ mod tests {
         };
         // No relay plays it: only what it decodes to is kept.
         let k = kept(&dir, false);
-        let first = fetch_with(&hub, 5, 20.0, &running, Some(&k), &download, &Mutex::default()).unwrap().unwrap();
+        let first = fetch_with(&hub, 5, 20.0, &running, Some(&k), &download, &Mutex::default(), &Unheard).unwrap().unwrap();
         assert!(k.store.has(&demo_output(5)) && !k.store.has(&demo_dem(5)));
         let states: Vec<String> = told(&hub).iter().map(|l| l["state"].as_str().unwrap_or_default().to_string()).collect();
         assert_eq!(states.last().map(String::as_str), Some("decoding"), "the pages hear how far it is: {states:?}");
-        assert_eq!(fetch_with(&hub, 5, 20.0, &running, Some(&k), &download, &Mutex::default()).unwrap().unwrap(), first);
+        assert_eq!(fetch_with(&hub, 5, 20.0, &running, Some(&k), &download, &Mutex::default(), &Unheard).unwrap().unwrap(), first);
         assert_eq!(*lock(&fetched), 1);
         // A relay plays it: the demo file is wanted too, fetched once more and then kept.
         let k = kept(&dir, true);
-        assert_eq!(fetch_with(&hub, 5, 20.0, &running, Some(&k), &download, &Mutex::default()).unwrap().unwrap(), first);
+        assert_eq!(fetch_with(&hub, 5, 20.0, &running, Some(&k), &download, &Mutex::default(), &Unheard).unwrap().unwrap(), first);
         assert!(k.store.has(&demo_dem(5)));
-        fetch_with(&hub, 5, 20.0, &running, Some(&k), &download, &Mutex::default()).unwrap();
+        fetch_with(&hub, 5, 20.0, &running, Some(&k), &download, &Mutex::default(), &Unheard).unwrap();
         assert_eq!(*lock(&fetched), 2);
     }
 
@@ -487,12 +546,12 @@ mod tests {
         let dir = crate::testing::TempDir::new("demostf-bad");
         let (hub, running, k) = (SharedHub::default(), AtomicBool::new(false), kept(&dir, true));
         let fails = |_: &mut dyn Write, _: &mut dyn FnMut(Option<u8>)| anyhow::bail!("down");
-        assert!(fetch_with(&hub, 6, 20.0, &running, Some(&k), &fails, &Mutex::default()).is_err());
+        assert!(fetch_with(&hub, 6, 20.0, &running, Some(&k), &fails, &Mutex::default(), &Unheard).is_err());
         let junk = |out: &mut dyn Write, _: &mut dyn FnMut(Option<u8>)| {
             out.write_all(b"not a demo")?;
             Ok(true)
         };
-        assert!(fetch_with(&hub, 6, 20.0, &running, Some(&k), &junk, &Mutex::default()).is_err());
+        assert!(fetch_with(&hub, 6, 20.0, &running, Some(&k), &junk, &Mutex::default(), &Unheard).is_err());
         let left: Vec<_> = std::fs::read_dir(&k.store.dir).unwrap().flatten().map(|e| e.file_name()).collect();
         assert!(left.is_empty(), "{left:?}");
     }
@@ -520,10 +579,12 @@ mod tests {
         };
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                assert!(fetch_with(&SharedHub::default(), 4, 20.0, &running, Some(&k), &stops, &Mutex::default()).unwrap().is_none());
+                assert!(
+                    fetch_with(&SharedHub::default(), 4, 20.0, &running, Some(&k), &stops, &Mutex::default(), &Unheard).unwrap().is_none()
+                );
                 first_done.store(true, Ordering::Relaxed);
             });
-            assert!(fetch_with(&SharedHub::default(), 4, 20.0, &running, Some(&k), &whole, &Mutex::default()).unwrap().is_some());
+            assert!(fetch_with(&SharedHub::default(), 4, 20.0, &running, Some(&k), &whole, &Mutex::default(), &Unheard).unwrap().is_some());
         });
         assert_eq!(std::fs::read(k.store.dir.join(demo_dem(4))).unwrap(), recorded());
     }
