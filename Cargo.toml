@@ -16,7 +16,8 @@ lzma-rs = "0.3"
 ureq = "3.6"
 aes-gcm = "0.11"
 base64 = "0.23"
-flate2 = "1"
+# zlib-rs: faster than the default backend at gzipping a demo's lines (its output is about a sixth larger).
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 governor = { version = "0.10.4", default-features = false, features = ["std"] }
 sentry = { version = "0.49.5", default-features = false, features = ["backtrace", "contexts", "panic", "ureq", "rustls", "tower-axum-matched-path"] }
