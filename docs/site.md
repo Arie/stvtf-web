@@ -31,8 +31,9 @@ viewers now, at most and in all, seconds watched, seconds since the latest snaps
 ## demos.tf demos
 
 Fetched to disk (many at a time) and decoded (one at a time: it holds the file in memory) to
-gzipped stvtf output; the page says how far that is (`downloading 40%`, `decoding`). With
-`--sessions` the output is kept there as `demo-<id>.gz` (and the file as `demo-<id>.dem`, where
+stvtf output packed with zstd; the page says how far that is (`downloading 40%`, `decoding`). With
+`--sessions` the output is kept there as `demo-<id>.zst` (one kept gzipped before, `demo-<id>.gz`,
+still plays; and the file as `demo-<id>.dem`, where
 relays play it), so the next to open the demo waits for neither: for a month since last played,
 and 10 GB of them at most (`STVTF_DEMOS_GB`: 5 in au and sea, whose disks are small; the
 longest unplayed go first). Plays once at

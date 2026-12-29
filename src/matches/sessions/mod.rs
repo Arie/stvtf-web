@@ -15,7 +15,9 @@ pub(crate) use self::ids::{Own, demo_id, id_demo, is_id, is_own_demo, logged, ow
 pub(crate) use self::pool::MAKES_ROOM;
 pub use self::pool::Sessions;
 pub(crate) use self::session::{Session, Viewer};
-pub(crate) use self::store::{DEMO_PREFIX, LIVE_PREFIX, Store, age, demo_dem, demo_info, demo_output, is_kept_demo, sweep_demos};
+pub(crate) use self::store::{
+    DEMO_PREFIX, LIVE_PREFIX, Store, age, demo_dem, demo_files, demo_info, demo_output, is_kept_demo, sweep_demos,
+};
 
 #[cfg(test)]
 mod handover_tests;

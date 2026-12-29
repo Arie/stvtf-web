@@ -13,7 +13,7 @@ pub(crate) use super::ids::{Own, demo_id, is_id, own_demo, random_id};
 use super::record::{LiveFile, record};
 pub(crate) use super::session::{Listed, Session};
 use super::session::{Source, join};
-pub(crate) use super::store::{Store, demo_dem, demo_info, demo_output};
+pub(crate) use super::store::{Store, demo_dem, demo_info};
 use crate::cli::{DEFAULT_TV_PASSWORD, parse_connect};
 use crate::matches::demostf;
 use crate::matches::hub::{SharedHub, watch_into};
@@ -197,7 +197,7 @@ impl Sessions {
     pub fn open_upload_as(&self, by: Option<&str>, demo: u64) -> Option<Result<Arc<Session>>> {
         let store = self.store.as_ref()?;
         let info: serde_json::Value = serde_json::from_slice(&store.read(&demo_info(demo)).ok()?).ok()?;
-        if !info["of"].is_null() || (!store.has(&demo_output(demo)) && !store.has(&demo_dem(demo))) {
+        if !info["of"].is_null() || (store.kept_output(demo).is_none() && !store.has(&demo_dem(demo))) {
             return None;
         }
         Some(self.play_demo(by, demo, None, None))

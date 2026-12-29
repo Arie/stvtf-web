@@ -5,15 +5,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, bail};
-use flate2::Compression;
-use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
 use serde::Serialize;
 use stvtf::Line;
 use stvtf::output::{Stamped, Status, Team};
 
 use crate::matches::hub::{Hub, SharedHub, publish};
 use crate::matches::loads::Loads;
+use crate::matches::packed;
 use crate::matches::replay::{Clock, read_line};
 use crate::sync::lock;
 
@@ -29,7 +27,7 @@ pub(super) const TRIM_MS: u64 = 10 * 60 * 1000;
 /// Where a live recording's chunks go as they close.
 pub(crate) type Sink = Box<dyn FnMut(&Save) + Send>;
 
-/// What a live recording's file gets: a closed chunk (its gzipped lines) to add at its end, or
+/// What a live recording's file gets: a closed chunk (its packed lines) to add at its end, or
 /// the whole file anew.
 pub(crate) enum Save {
     Add(Vec<u8>),
@@ -102,7 +100,7 @@ pub(super) struct Chunk {
     /// The hub just before it, and the parts.
     pub(super) hub: Hub,
     pub(super) seed: super::parts::Seed,
-    /// Gzipped `{at}\t{json}\n` lines, once closed.
+    /// Its `{at}\t{json}\n` lines, packed, once closed.
     pub(super) lines: Vec<u8>,
 }
 
@@ -158,13 +156,13 @@ impl Inner {
 
     /// The file: a header (with the match as it was at the first chunk), then the closed chunks.
     pub(super) fn file(&self) -> Result<Vec<u8>> {
-        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
-        writeln!(gz, "marks\t{}", self.marks_dropped)?;
-        gz.write_all(self.parts_header()?.as_bytes())?;
+        let mut head = packed::packer()?;
+        writeln!(head, "marks\t{}", self.marks_dropped)?;
+        head.write_all(self.parts_header()?.as_bytes())?;
         for line in self.chunks.first().into_iter().flat_map(|c| c.hub.state()) {
-            writeln!(gz, "hub\t{line}")?;
+            writeln!(head, "hub\t{line}")?;
         }
-        let mut file = gz.finish()?;
+        let mut file = head.finish()?;
         let closed = if self.open.is_empty() { &self.chunks[..] } else { &self.chunks[..self.chunks.len() - 1] };
         for c in closed {
             file.extend_from_slice(&c.lines);
@@ -172,17 +170,14 @@ impl Inner {
         Ok(file)
     }
 
-    /// Gzips the open chunk's lines; true if there were any.
+    /// Packs the open chunk's lines; true if there were any.
     pub(super) fn close(&mut self) -> Result<bool> {
         let Some(last) = self.chunks.last_mut() else { return Ok(false) };
         if self.open.is_empty() {
             return Ok(false);
         }
-        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
-        for line in self.open.drain(..) {
-            writeln!(gz, "{line}")?;
-        }
-        last.lines = gz.finish()?;
+        last.lines = packed::pack_lines(self.open.iter().map(String::as_str))?;
+        self.open.clear();
         Ok(true)
     }
 
@@ -197,7 +192,7 @@ impl Inner {
         Ok(self.chunks.last().map(|c| Save::Add(c.lines.clone())))
     }
 
-    /// The lines of `text`, a gzip member of a file: its header, if this is the file's start,
+    /// The lines of `text`, a member of a file: its header, if this is the file's start,
     /// and chunks as a sink got them.
     pub(super) fn read_lines(&mut self, text: &str) -> Result<()> {
         for text in text.lines() {
@@ -329,7 +324,8 @@ impl Recording {
     }
 
     /// Reads `saved`, the next bytes of the file that this recording (not pushed to yet) goes on
-    /// from: whole gzip members, stopping at one that is torn or unreadable. Returns how many
+    /// from: whole members (zstd frames, or gzip members from a process before), stopping at one
+    /// that is torn or unreadable. Returns how many
     /// bytes it read. A chunk that begins before the latest line's play time is skipped, and the
     /// file is then to be written anew.
     pub(crate) fn read_on(&self, saved: &[u8]) -> Result<usize> {
@@ -339,13 +335,9 @@ impl Recording {
         }
         let mut taken = 0;
         while taken < saved.len() {
-            let mut member = flate2::bufread::GzDecoder::new(&saved[taken..]);
-            let mut text = String::new();
-            if member.read_to_string(&mut text).is_err() {
-                break;
-            }
+            let Ok((text, member)) = packed::member(&saved[taken..]) else { break };
             inner.read_lines(&text)?;
-            taken = saved.len() - member.into_inner().len();
+            taken += member;
         }
         inner.close()?;
         let at = inner.clock.play;
@@ -486,7 +478,7 @@ impl Recording {
     /// Chunk `i`'s lines, so far if it is still open; none if dropped.
     pub(crate) fn chunk(&self, i: usize) -> Option<Lines> {
         enum Text {
-            Gz(Vec<u8>),
+            Packed(Vec<u8>),
             Open(Vec<String>),
         }
         let text = {
@@ -496,7 +488,7 @@ impl Recording {
             if i + 1 == inner.chunks.len() && !inner.open.is_empty() {
                 Text::Open(inner.open.clone())
             } else {
-                Text::Gz(chunk.lines.clone())
+                Text::Packed(chunk.lines.clone())
             }
         };
         let read = |text: &str| {
@@ -506,9 +498,9 @@ impl Recording {
         };
         Some(match text {
             Text::Open(lines) => lines.iter().map(|l| read(l)).collect(),
-            Text::Gz(gz) => BufReader::new(GzDecoder::new(gz.as_slice()))
+            Text::Packed(lines) => BufReader::new(packed::unpacked(&lines).expect("internal error: a kept chunk does not unpack"))
                 .lines()
-                .map(|l| read(&l.expect("internal error: a kept chunk does not unzip")))
+                .map(|l| read(&l.expect("internal error: a kept chunk does not unpack")))
                 .collect(),
         })
     }

@@ -195,7 +195,8 @@ records the match in a demo of its own, and the relay goes on into that one with
 no signon (it is the same map load of the same server). A room picked up plays on where its relay
 is until it knows its own place.
 
-A match's recording (`/data/sessions/live-<match>.gz`) has one writer. The new container reads
+A match's recording (`/data/sessions/live-<match>.gz`: zstd frames, despite its name from when
+they were gzip members, which are still read) has one writer. The new container reads
 it, and on as it grows (the old one closes its open chunk into it every second for a minute once
 the folder is the new one's, which rooms on the new one play meanwhile), and connects to the
 SourceTV itself; once its stream has a tick it asks for the file at that tick

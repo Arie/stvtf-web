@@ -77,7 +77,7 @@ pub struct Session {
     pub(crate) comms: MatchComms,
 }
 
-/// A recorded match: a saved file, or a demo's gzipped output.
+/// A recorded match: a saved file, or a demo's packed output.
 pub(super) enum Source {
     File(PathBuf),
     Output(Arc<Vec<u8>>),
@@ -171,7 +171,7 @@ impl Session {
         self.comms_of.as_ref().map(|(id, file)| (id.as_str(), file.as_str()))
     }
 
-    /// A demo's gzipped stvtf output, once fetched.
+    /// A demo's packed stvtf output, once fetched.
     pub fn output(&self) -> Option<Arc<Vec<u8>>> {
         match &*lock(&self.source) {
             Some(Source::Output(gz)) => Some(gz.clone()),
@@ -252,7 +252,7 @@ impl Session {
         let name = self.label();
         let reader: Box<dyn std::io::Read + '_> = match &*source {
             Some(Source::File(path)) => replay::open(path)?,
-            Some(Source::Output(gz)) => Box::new(flate2::read::GzDecoder::new(gz.as_slice())),
+            Some(Source::Output(packed)) => crate::matches::packed::unpacked(packed)?,
             None if self.demo.is_some() => bail!("the demo is still being fetched"),
             None => bail!("a live match has no recording"),
         };

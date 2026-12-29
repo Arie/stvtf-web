@@ -228,7 +228,7 @@ impl Rooms {
         let id = crate::matches::sessions::random_id();
         let source = Self::source(from);
         if let (Source::Demo(demo), Some(store)) = (&source, &self.store)
-            && !store.has(&demo_output(*demo))
+            && store.kept_output(*demo).is_none()
         {
             let Some(output) = from.output() else { bail!("the demo is still being fetched") };
             store.put(&demo_output(*demo), &output)?;
@@ -335,8 +335,9 @@ impl Rooms {
         let recording = match &saved.source {
             Source::Pinned(match_id) | Source::Live(match_id) => sessions.get(match_id)?.recording().ok()?,
             Source::Demo(demo) => self.shared(&format!("demo:{demo}"), || {
-                let gz = store.take(&demo_output(*demo)).ok()?;
-                Some(Arc::new(Recording::read(flate2::read::GzDecoder::new(gz.as_slice()), &format!("demo {demo}")).ok()?))
+                let output = store.take(&store.kept_output(*demo)?).ok()?;
+                let lines = crate::matches::packed::unpacked(&output).ok()?;
+                Some(Arc::new(Recording::read(lines, &format!("demo {demo}")).ok()?))
             })?,
         };
         if let Ok(marker) = store.take(&marker_file(id)) {
@@ -398,9 +399,7 @@ impl Rooms {
             }
         }
         if let Source::Demo(demo) = source {
-            store.touch(&demo_output(demo));
-            store.touch(&demo_dem(demo));
-            store.touch(&crate::matches::sessions::demo_info(demo));
+            store.touch_demo(demo);
         }
         let mut saved = SavedRoom { source, room: room.saved(), by, mark: Some(self.mark.clone()) };
         // The marker has a file of its own: it is not rewritten every second with where playback is.

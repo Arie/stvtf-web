@@ -179,6 +179,18 @@ impl Store {
         })
     }
 
+    /// The name of the output kept of `demo`, if any: today's, else one from before.
+    pub(crate) fn kept_output(&self, demo: u64) -> Option<String> {
+        [demo_output(demo), demo_output_gz(demo)].into_iter().find(|name| self.has(name))
+    }
+
+    /// Marks all that is kept of `demo` as in use now.
+    pub(crate) fn touch_demo(&self, demo: u64) {
+        for name in demo_files(demo) {
+            self.touch(&name);
+        }
+    }
+
     /// The match `save` wrote as `id`.
     pub(super) fn load(&self, id: &str) -> Result<SavedMatch> {
         Ok(serde_json::from_slice(&self.take(id)?)?)
@@ -204,9 +216,19 @@ pub(crate) fn demo_dem(demo: u64) -> String {
     format!("{DEMO_PREFIX}{demo}.dem")
 }
 
-/// What a demos.tf demo decodes to (gzipped stvtf output), kept for its next play.
+/// What a demos.tf demo decodes to (stvtf output, packed with zstd), kept for its next play.
 pub(crate) fn demo_output(demo: u64) -> String {
+    format!("{DEMO_PREFIX}{demo}.zst")
+}
+
+/// That output as kept before 2026-12-30, gzipped: still played, and gone with the demo.
+fn demo_output_gz(demo: u64) -> String {
     format!("{DEMO_PREFIX}{demo}.gz")
+}
+
+/// Every file the store may keep of a demo.
+pub(crate) fn demo_files(demo: u64) -> [String; 4] {
+    [demo_dem(demo), demo_output(demo), demo_output_gz(demo), demo_info(demo)]
 }
 
 /// What is known of a demo uploaded here (who by, and whether it is a player's own), kept with

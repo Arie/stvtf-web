@@ -1,5 +1,5 @@
 //! A demos.tf demo played as a match: fetched and decoded, then played through once at game
-//! speed from its gzipped stvtf output. With a store, the output is kept there for the next play
+//! speed from its packed stvtf output. With a store, the output is kept there for the next play
 //! of the demo (and the demo file too, where relays play it), so that neither is fetched nor
 //! decoded again; the store's sweep keeps them within a budget. Downloads run side by side, to
 //! disk when there is a store; decoding holds a whole file in memory, so it runs one at a time.
@@ -11,15 +11,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use flate2::Compression;
-use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
 use serde::Deserialize;
 use stvtf::Line;
 use stvtf::output::{Stamped, Status, Voice};
 
 use crate::app::is_name;
 use crate::matches::hub::{SharedHub, publish};
+use crate::matches::packed;
 use crate::matches::replay::play_lines;
 use crate::matches::sessions::{Store, demo_dem, demo_output};
 use crate::report::fault;
@@ -110,7 +108,7 @@ impl Decoded for Unheard {
     fn end(&self, _: bool) {}
 }
 
-/// Demo `id` as gzipped stvtf output, with `snapshot_hz` snapshots a second; None when told to
+/// Demo `id` as packed stvtf output, with `snapshot_hz` snapshots a second; None when told to
 /// `stop` meanwhile. From what is `kept` of it, else downloaded (or `made`) and decoded (and then
 /// kept): the pages on `hub` hear how far that is, and `decoded` its lines if it is decoded.
 fn fetch(
@@ -202,13 +200,11 @@ fn fetch_with(
 
 /// The kept output of demo `id`; None if relays play it and its demo file is not kept too.
 fn kept_output(k: &DemoFiles, id: u64) -> Option<Vec<u8>> {
-    let output = k.store.take(&demo_output(id)).ok()?;
+    let output = k.store.take(&k.store.kept_output(id)?).ok()?;
     if k.dem && !k.store.dir.join(demo_dem(id)).exists() {
         return None;
     }
-    k.store.touch(&demo_output(id));
-    k.store.touch(&demo_dem(id));
-    k.store.touch(&crate::matches::sessions::demo_info(id));
+    k.store.touch_demo(id);
     tracing::info!("demo {id}: as kept, {} MiB", output.len() >> 20);
     Some(output)
 }
@@ -284,13 +280,10 @@ fn download(
     Ok(true)
 }
 
-/// A demo file as gzipped stvtf output, the `extra` lines (in tick order) among its own at their
+/// A demo file as packed stvtf output, the `extra` lines (in tick order) among its own at their
 /// ticks; `decoded` hears each line as it is written.
 fn decode(id: u64, demo: &[u8], snapshot_hz: f32, extra: Vec<Voice>, decoded: &dyn Decoded) -> Result<Vec<u8>> {
-    // The default level: the output is kept for the whole match, and is half the size of the fast
-    // level's (a 24-minute demo is under 6 MiB).
-    // Buffered: flate2 runs the compressor on every write.
-    let mut gz = BufWriter::new(GzEncoder::new(Vec::new(), Compression::default()));
+    let mut packed = packed::packer()?;
     let mut written: Result<()> = Ok(());
     // A line's text is written once, for the output and for whoever hears it.
     let mut text = Vec::new();
@@ -303,7 +296,7 @@ fn decode(id: u64, demo: &[u8], snapshot_hz: f32, extra: Vec<Voice>, decoded: &d
         written = serde_json::to_writer(&mut text, &stamped).map_err(Into::into).and_then(|()| {
             decoded.line(&stamped, std::str::from_utf8(&text)?);
             text.push(b'\n');
-            Ok(gz.write_all(&text)?)
+            Ok(packed.write_all(&text)?)
         });
     };
     let mut extra = extra.into_iter().peekable();
@@ -320,7 +313,7 @@ fn decode(id: u64, demo: &[u8], snapshot_hz: f32, extra: Vec<Voice>, decoded: &d
         write(Line::Voice(said));
     }
     written?;
-    Ok(gz.into_inner().map_err(std::io::IntoInnerError::into_error)?.finish()?)
+    Ok(packed.finish()?)
 }
 
 /// Plays demo `id` (demos.tf's, or the one `made`) into `hub` once, holding still while `play`
@@ -342,7 +335,7 @@ pub(crate) fn play(
         Some(output) => {
             let output = Arc::new(output);
             keep(output.clone());
-            play_lines(hub, GzDecoder::new(output.as_slice()), &format!("demo {id}"), play, stop).map(drop)
+            play_lines(hub, packed::unpacked(&output)?, &format!("demo {id}"), play, stop).map(drop)
         }
         None => Ok(()),
     });
@@ -412,7 +405,7 @@ mod tests {
 
     fn lines(output: &[u8]) -> Vec<Stamped> {
         let mut text = String::new();
-        GzDecoder::new(output).read_to_string(&mut text).unwrap();
+        packed::unpacked(output).unwrap().read_to_string(&mut text).unwrap();
         text.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
     }
 
@@ -430,7 +423,7 @@ mod tests {
         let heard = Heard(Recording::default());
         let output = decode(1, &recorded(), 20.0, Vec::new(), &heard).unwrap();
         heard.0.finish("demo 1").unwrap();
-        let read = Recording::read(GzDecoder::new(output.as_slice()), "demo 1").unwrap();
+        let read = Recording::read(packed::unpacked(&output).unwrap(), "demo 1").unwrap();
         assert!(read.count() > 100 && heard.0.count() == read.count());
         assert_eq!(serde_json::json!(heard.0.marks(0)), serde_json::json!(read.marks(0)));
         let (a, b) = (heard.0.watchable(), read.watchable());
@@ -439,7 +432,23 @@ mod tests {
     }
 
     #[test]
-    fn a_demo_is_kept_as_gzipped_lines_that_play_as_a_match() {
+    fn an_output_kept_gzipped_before_still_plays() {
+        let dir = crate::testing::TempDir::new("demostf-gz");
+        let kept = DemoFiles { store: Store { dir: dir.join("store"), keys: None }, dem: false };
+        let mut text = String::new();
+        packed::unpacked(&decode(1, &recorded(), 20.0, Vec::new(), &Unheard).unwrap()).unwrap().read_to_string(&mut text).unwrap();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(text.as_bytes()).unwrap();
+        kept.store.put("demo-1.gz", &gz.finish().unwrap()).unwrap();
+        let download: Download = &|_, _| panic!("kept: not downloaded");
+        let got = fetch_with(&SharedHub::default(), 1, 20.0, &AtomicBool::new(false), Some(&kept), download, &Mutex::default(), &Unheard);
+        let mut played = String::new();
+        packed::unpacked(&got.unwrap().unwrap()).unwrap().read_to_string(&mut played).unwrap();
+        assert!(played == text && text.lines().count() > 100);
+    }
+
+    #[test]
+    fn a_demo_is_kept_as_packed_lines_that_play_as_a_match() {
         let output = decode(1, &recorded(), 20.0, Vec::new(), &Unheard).unwrap();
         let lines = lines(&output);
         assert!(lines.iter().any(|l| matches!(&l.line, Line::Server(s) if s.map == "tc_hydro")));
@@ -453,7 +462,7 @@ mod tests {
             stop.store(lock(&hub).map.is_some(), Ordering::Relaxed);
             true
         };
-        assert_eq!(play_lines(&hub, GzDecoder::new(output.as_slice()), "demo 1", &until_the_map, &stop).unwrap(), 0);
+        assert_eq!(play_lines(&hub, packed::unpacked(&output).unwrap(), "demo 1", &until_the_map, &stop).unwrap(), 0);
         assert_eq!(lock(&hub).map.as_deref(), Some("tc_hydro"));
     }
 

@@ -93,7 +93,7 @@ counts towards `--max-matches` and ends a minute after its last viewer.
 ## Across restarts
 
 With `--sessions`, each room is saved once a second (sealed; a demos.tf demo's output beside it as
-`demo-<number>.gz`), and the next process picks it up when its pages reconnect: position, pause,
+`demo-<number>.zst`), and the next process picks it up when its pages reconnect: position, pause,
 speed, people, admins, view, its map and whether it follows, the marker of each map. Picked up
 within 2 minutes of its last save, it is where it played on to since; a room at live is at live.
 A live recording goes there as `live-<match>.gz`, a chunk at a time, its parts with it; the next

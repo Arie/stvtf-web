@@ -29,7 +29,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use super::asked::{Visit, answer};
 use super::client::counted;
 use super::{Answered, Early, Shared};
-use crate::matches::sessions::{self, DEMO_PREFIX, Store, demo_dem, demo_info, demo_output};
+use crate::matches::sessions::{self, DEMO_PREFIX, Store, demo_dem, demo_info};
 use crate::sync::lock;
 
 /// The biggest demo (sent, and unpacked), and part of one: under what Cloudflare lets through.
@@ -222,7 +222,7 @@ pub(super) fn kept_by(store: &Store, uid: Option<&str>, by: Option<&str>) -> Vec
 }
 
 fn forget(store: &Store, demo: u64) {
-    for name in [demo_dem(demo), demo_output(demo), demo_info(demo)] {
+    for name in sessions::demo_files(demo) {
         let _ = std::fs::remove_file(store.dir.join(name));
     }
 }
@@ -257,7 +257,7 @@ pub(super) fn keep(store: &Store, part: &std::path::Path, name: &str, by: Option
     let header = stvtf::demo::Header::parse(&head).ok().filter(|h| h.game == "tf").context("Not a TF2 demo")?;
     let pov = header.client != STV_CLIENT;
     let demo = number_of(part, if pov { sessions::Own::Pov } else { sessions::Own::Demo })?;
-    let known = store.has(&demo_info(demo)) && (store.has(&demo_output(demo)) || store.has(&demo_dem(demo)));
+    let known = store.has(&demo_info(demo)) && (store.kept_output(demo).is_some() || store.has(&demo_dem(demo)));
     if known {
         // Sent before, by them or another: the one kept plays.
         std::fs::remove_file(part)?;
