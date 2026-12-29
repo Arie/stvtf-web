@@ -86,6 +86,8 @@ class Playbar {
     this.heardAt = 0;
     this.dragging = false;
     this.allowed = false;
+    // A demo's timeline is still being read: see `building`.
+    this.unbuilt = false;
     // How far a live match's timeline shows: as far as this viewer has watched.
     this.seen = 0;
     /** @type {[number, number] | null} What a zoomed timeline shows, moved by its viewer at `viewedAt`. */
@@ -232,6 +234,7 @@ class Playbar {
 
   /** @param {Control} c */
   control(c) {
+    if (this.unbuilt) return Promise.resolve();
     if (c.seek != null) this.jumped = { at: c.seek, since: performance.now() };
     return this.o.send(c);
   }
@@ -255,7 +258,7 @@ class Playbar {
     this.live.title = "Back to live";
     if (l.over && this.o.moveToMap) this.live.title = over.next == null ? "Follow live" : "Next map";
     this.live.classList.toggle("at", atLive);
-    say(this.o.replay ?? (b => b), behind, l, this.length() - now);
+    if (!this.unbuilt) say(this.o.replay ?? (b => b), behind, l, this.length() - now);
   }
 
   /** The timeline `len` long, its marks and the playhead at `now`. @param {number} len @param {number} now @param {boolean} atLive */
@@ -300,8 +303,15 @@ class Playbar {
     return { speed: this.last?.speed ?? 1, paused: this.last?.paused ?? false };
   }
 
-  /** What playback is now. @param {PlaybackLine} m */
-  heard(m) {
+  // A demo's timeline as far as it is read: shown as it grows, with nothing to play yet.
+  /** @param {PlaybackLine} m */
+  building(m) {
+    this.heard(m, true);
+  }
+
+  /** What playback is now. @param {PlaybackLine} m @param {boolean} [unbuilt] See `building`. */
+  heard(m, unbuilt = false) {
+    this.unbuilt = unbuilt;
     [this.last, this.heardAt] = [m, performance.now()];
     const j = this.jumped;
     if (j && (Math.abs(m.at - j.at) < JUMP_MS || this.heardAt - j.since > JUMP_WAIT_MS)) this.jumped = null;

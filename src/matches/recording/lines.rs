@@ -264,20 +264,26 @@ impl Recording {
     /// Saved stvtf output (as `stvtf replay` writes it); lines it cannot read are skipped.
     pub(crate) fn read(reader: impl Read, name: &str) -> Result<Recording> {
         let r = Recording::default();
+        r.read_from(reader, name)?;
+        Ok(r)
+    }
+
+    /// Reads a new recording's lines from `reader`, as [`Recording::read`] does: its timeline can
+    /// be asked for meanwhile, as far as it is read (a long demo takes seconds).
+    pub(crate) fn read_from(&self, reader: impl Read, name: &str) -> Result<()> {
         let mut skipped = 0;
         for (n, text) in BufReader::new(reader).lines().enumerate() {
             let text = text?;
             if let Some(stamped) = read_line(&text, name, n, &mut skipped) {
-                r.push(&stamped, &text)?;
+                self.push(&stamped, &text)?;
             }
         }
-        let mut inner = lock(&r.inner);
+        let mut inner = lock(&self.inner);
         inner.close()?;
         if !inner.clock.timed {
             bail!("cannot play {name}: no line has a time or tick");
         }
-        drop(inner);
-        Ok(r)
+        Ok(())
     }
 
     /// A recording of a live match, from now on.

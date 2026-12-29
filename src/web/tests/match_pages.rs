@@ -52,6 +52,8 @@ fn a_match_page_has_a_timeline() {
             break t;
         }
         assert!(t.starts_with("HTTP/1.1 202") && Instant::now() < deadline, "{t}");
+        // While it is read: nothing yet, or the timeline so far.
+        assert!(t.ends_with("{}") || t.contains(r#""at":0,"length":"#), "{t}");
         std::thread::sleep(Duration::from_millis(5));
     };
     assert!(timeline.contains(r#""length":750"#) && timeline.contains(r#""live":false"#), "{timeline}");

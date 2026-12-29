@@ -332,6 +332,30 @@ test("Watch together shows greyed out and spinning until the timeline is ready",
   await page.close();
 });
 
+test("while a demo is read, its timeline shows as far as it is, and grows", async () => {
+  const { page, errors } = await open();
+  const soFar = { at: 0, length: 60000, start: 0, origin: 0, live: false, rounds: [1000], marks: 1 };
+  const mark = { at: 30000, kind: "uber", team: "red", who: "medic" };
+  let [ready, length] = [false, 60000];
+  await page.route("**/w/*/timeline", route =>
+    ready ? route.continue() : route.fulfill({ status: 202, json: { ...soFar, length } }),
+  );
+  await page.route("**/w/*/marks?*", route =>
+    ready ? route.continue() : route.fulfill({ json: { all: 1, marks: [mark] } }),
+  );
+  await page.goto(base);
+  const max = () => page.$eval("#rb-time", (/** @type {HTMLInputElement} */ t) => Number(t.max));
+  await until(page, () => /** @type {HTMLInputElement} */ (document.getElementById("rb-time")).max === "60000");
+  await until(page, () => document.querySelectorAll("#rb-track .rb-uber").length === 1);
+  length = 120000;
+  await until(page, () => /** @type {HTMLInputElement} */ (document.getElementById("rb-time")).max === "120000");
+  ready = true;
+  await until(page, () => /** @type {HTMLInputElement} */ (document.getElementById("rb-time")).max !== "120000");
+  assert.ok((await max()) > 0);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test("a room is driven by its owner and followed by everyone else", async () => {
   const { page, errors } = await open();
   await page.goto(base);

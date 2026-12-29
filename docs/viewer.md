@@ -243,6 +243,6 @@ the room for an admin, once.
 
 | route                      |                                                                                                                                                       |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /w/<id>/timeline`     | `{"at", "length", "start", "origin", "live", "rounds", "marks"}` of the newest map with play (`marks`: how many); `202 {}` while a demo is being read |
+| `GET /w/<id>/timeline`     | `{"at", "length", "start", "origin", "live", "rounds", "marks"}` of the newest map with play (`marks`: how many); while a demo is being read `202` with the same of what is read so far (`{}` before that starts) |
 | `GET /w/<id>/marks?from=N` | `{"marks", "all"}`: marks from the Nth                                                                                                                |
 | `POST /w/<id>/rewind`      | `{"at", "speed", "paused"}` → `{"page": "/r/<id>/"}`; events at `events?overlay=1`, controls at `control`, as its owner                               |

@@ -65,6 +65,8 @@ pub struct Session {
     pub(super) live: OnceLock<Arc<Recording>>,
     /// Whether `prepare` started.
     preparing: AtomicBool,
+    /// Its recording while that is read, for the timeline so far.
+    reading: Mutex<Option<Arc<Recording>>>,
     /// Its recording's file is asked for, and written on until its stream is at the tick asked at.
     pub(super) giving: AtomicBool,
     /// A live match's demos, when there is a store to keep them in.
@@ -110,6 +112,7 @@ impl Session {
             recording: OnceLock::new(),
             live: OnceLock::new(),
             preparing: AtomicBool::new(false),
+            reading: Mutex::new(None),
             giving: AtomicBool::new(false),
             demos: OnceLock::new(),
             by: OnceLock::new(),
@@ -186,9 +189,20 @@ impl Session {
         self.live.get().or_else(|| self.recording.get()).cloned()
     }
 
+    /// Its recording as far as it is read, while it is: not to play yet.
+    pub fn being_read(&self) -> Option<Arc<Recording>> {
+        lock(&self.reading).clone()
+    }
+
     /// Reads the room recording in the background, once.
     pub fn prepare(self: &Arc<Self>) {
-        if self.recording.get().is_some() || !self.recordable() || self.preparing.swap(true, Ordering::Relaxed) {
+        // Asked first whether it started: while it reads, the source stays locked, and whoever
+        // asks for the timeline so far must not wait for that.
+        if self.recording.get().is_some()
+            || self.preparing.load(Ordering::Relaxed)
+            || !self.recordable()
+            || self.preparing.swap(true, Ordering::Relaxed)
+        {
             return;
         }
         let s = self.clone();
@@ -210,13 +224,19 @@ impl Session {
             return Ok(r.clone());
         }
         let name = self.label();
-        let read = match &*source {
-            Some(Source::File(path)) => Recording::read(replay::open(path)?, &name)?,
-            Some(Source::Output(gz)) => Recording::read(flate2::read::GzDecoder::new(gz.as_slice()), &name)?,
+        let reader: Box<dyn std::io::Read + '_> = match &*source {
+            Some(Source::File(path)) => replay::open(path)?,
+            Some(Source::Output(gz)) => Box::new(flate2::read::GzDecoder::new(gz.as_slice())),
             None if self.demo.is_some() => bail!("the demo is still being fetched"),
             None => bail!("a live match has no recording"),
         };
-        Ok(self.recording.get_or_init(|| Arc::new(read)).clone())
+        // Its timeline shows as it is read.
+        let r = Arc::new(Recording::default());
+        *lock(&self.reading) = Some(r.clone());
+        let read = r.read_from(reader, &name);
+        *lock(&self.reading) = None;
+        read?;
+        Ok(self.recording.get_or_init(|| r).clone())
     }
 
     pub fn reservation(&self) -> Option<u64> {

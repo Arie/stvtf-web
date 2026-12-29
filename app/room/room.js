@@ -28,6 +28,8 @@ import { focusOf, viewArea } from "../map/view.js";
 const MIN_STEP_PX = 3;
 // How often a match page looks where its shared playback is, in milliseconds.
 const SHARED_MS = 1000;
+// How often it asks for a demo's timeline while that is read, in milliseconds.
+const BUILDING_MS = 250;
 // How often the moment being watched is saved for a reload, in ms.
 const MOMENT_MS = 250;
 
@@ -303,10 +305,20 @@ function watchBar() {
 // their own from it. A link to another map is dropped.
 /** @param {Playbar} bar @param {OwnPlayback} own @param {Link} link */
 function followShared(bar, own, link) {
+  let sooner = 0;
   const shared = () =>
     !own.active() &&
     fetch(new URL("timeline", HOME))
-      .then(r => (r.status === 200 ? r.json() : null))
+      .then(async r => {
+        if (r.status === 200) return r.json();
+        // A demo still being read: its timeline shows as far as it is, and is asked for again sooner.
+        if (r.status !== 202) return null;
+        const t = await r.json();
+        if (t.length != null) bar.building({ type: "playback", paused: true, speed: 1, ...t });
+        clearTimeout(sooner);
+        sooner = window.setTimeout(shared, BUILDING_MS);
+        return null;
+      })
       .then(
         t => {
           if (!t || own.active()) return;

@@ -189,11 +189,15 @@ pub(super) fn rewind(v: &Visit, m: &Arc<Session>, r: &Rewind) -> Response {
 
 /// A match page's timeline, of the map a room opened now is on: where its shared playback is (a
 /// live match at live, or at its end), how long it is, its rounds and how many marks; or the
-/// marks from `?from=` on. While a demo is read, `202 {}`.
+/// marks from `?from=` on. While a demo is read, `202` with the same of what is read so far (`at` 0),
+/// and its marks; before that starts, `202 {}`.
 pub(super) fn match_timeline(m: &Arc<Session>, asked: &Marks, part: &str) -> Response {
-    let Some(r) = m.ready() else {
+    let (r, status) = if let Some(r) = m.ready() {
+        (r, StatusCode::OK)
+    } else {
         m.prepare();
-        return (StatusCode::ACCEPTED, Json(serde_json::json!({}))).into_response();
+        let Some(r) = m.being_read() else { return (StatusCode::ACCEPTED, Json(serde_json::json!({}))).into_response() };
+        (r, StatusCode::ACCEPTED)
     };
     if part == "marks" {
         return marks_from(asked, |from| r.marks_in(r.watchable().load, from));
@@ -204,7 +208,11 @@ pub(super) fn match_timeline(m: &Arc<Session>, asked: &Marks, part: &str) -> Res
     let length = part.last;
     // A match watched from a server is at its end, also once it ended: only a replay plays from
     // the start.
-    let at = if m.watches_server() { length } else { lock(&m.hub).played.min(length) };
+    let at = match status {
+        StatusCode::ACCEPTED => 0,
+        _ if m.watches_server() => length,
+        _ => lock(&m.hub).played.min(length),
+    };
     let (live, rounds, marks) = (r.is_live(), r.rounds_in(part.load), r.marks(usize::MAX).1);
     let (start, origin) = (part.start, part.origin);
     let mut body =
@@ -213,7 +221,7 @@ pub(super) fn match_timeline(m: &Arc<Session>, asked: &Marks, part: &str) -> Res
     if m.demo_id().is_none() {
         body["load"] = part.load.into();
     }
-    Json(body).into_response()
+    (status, Json(body)).into_response()
 }
 
 /// `/matches`: every match, for the site in front, with a list token.
