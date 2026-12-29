@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::session::Session;
 use crate::files::write_atomic;
-use crate::matches::recording::{Save, Sink};
+use crate::matches::recording::{Recording, Save, Sink};
 use crate::report::fault;
 use crate::sync::lock;
 use crate::web::token;
@@ -184,6 +184,30 @@ impl Store {
         [demo_output(demo), demo_output_gz(demo)].into_iter().find(|name| self.has(name))
     }
 
+    /// The recording of `demo`'s packed `output`, from the index kept beside it; none if there
+    /// is no index of that output (then it is to be read: [`Recording::indexed`]).
+    pub(crate) fn demo_recording(&self, demo: u64, output: &[u8]) -> Option<Recording> {
+        let index = self.take(&demo_index(demo)).ok()?;
+        Recording::from_index(&index, output).inspect_err(|e| tracing::info!("demo {demo}: its index is not used: {e:#}")).ok()
+    }
+
+    /// Keeps the index of `recording`, read from `demo`'s kept output of `output` bytes, if it
+    /// has one, for [`Store::demo_recording`].
+    pub(crate) fn keep_index(&self, demo: u64, recording: &Recording, output: usize) {
+        if self.kept_output(demo).is_none() {
+            return;
+        }
+        match recording.index(output as u64) {
+            Ok(Some(index)) => {
+                if let Err(e) = self.put(&demo_index(demo), &index) {
+                    fault!("keeping the index of demo {demo}: {e:#}");
+                }
+            }
+            Ok(None) => {}
+            Err(e) => fault!("indexing demo {demo}: {e:#}"),
+        }
+    }
+
     /// Marks all that is kept of `demo` as in use now.
     pub(crate) fn touch_demo(&self, demo: u64) {
         for name in demo_files(demo) {
@@ -226,9 +250,15 @@ fn demo_output_gz(demo: u64) -> String {
     format!("{DEMO_PREFIX}{demo}.gz")
 }
 
+/// What its output's recording is rebuilt from without reading every line (see
+/// [`Recording::from_index`]), kept beside the output.
+fn demo_index(demo: u64) -> String {
+    format!("{DEMO_PREFIX}{demo}.idx")
+}
+
 /// Every file the store may keep of a demo.
-pub(crate) fn demo_files(demo: u64) -> [String; 4] {
-    [demo_dem(demo), demo_output(demo), demo_output_gz(demo), demo_info(demo)]
+pub(crate) fn demo_files(demo: u64) -> [String; 5] {
+    [demo_dem(demo), demo_output(demo), demo_output_gz(demo), demo_index(demo), demo_info(demo)]
 }
 
 /// What is known of a demo uploaded here (who by, and whether it is a player's own), kept with

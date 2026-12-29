@@ -432,6 +432,45 @@ mod tests {
     }
 
     #[test]
+    fn a_demos_recording_comes_from_its_kept_index_as_it_was_read() {
+        use crate::matches::recording::Recording;
+        struct Heard(Recording);
+        impl Decoded for Heard {
+            fn begin(&self) {}
+            fn line(&self, line: &Stamped, text: &str) {
+                self.0.push(line, text).unwrap();
+            }
+            fn end(&self, _: bool) {}
+        }
+        let dir = crate::testing::TempDir::new("demostf-index");
+        let store = Store { dir: dir.join("store"), keys: None };
+        // Recorded as it is decoded: nothing is kept of a demo whose output is not.
+        let heard = Heard(Recording::indexed());
+        let output = decode(1, &recorded(), 20.0, Vec::new(), &heard).unwrap();
+        heard.0.finish("demo 1").unwrap();
+        store.keep_index(1, &heard.0, output.len());
+        assert!(store.demo_recording(1, &output).is_none());
+        store.put(&demo_output(1), &output).unwrap();
+        store.keep_index(1, &heard.0, output.len());
+        let kept = store.demo_recording(1, &output).unwrap();
+        assert!(kept.chunks() > 1 && kept.count() > 100, "{} chunks of {} lines", kept.chunks(), kept.count());
+        assert_eq!(kept.told(), heard.0.told());
+        // And one read from the output, likewise. (The two differ in a float's last bit, which
+        // the output's JSON does not keep, so each is compared with its own.)
+        let read = Recording::indexed();
+        read.read_from(packed::unpacked(&output).unwrap(), "demo 1").unwrap();
+        store.keep_index(1, &read, output.len());
+        let kept = store.demo_recording(1, &output).unwrap();
+        assert_eq!(kept.told(), read.told());
+        for at in [0, kept.length() / 3, kept.length() - 1, kept.length() + 5] {
+            let ((a, ai, an), (b, bi, bn)) = (kept.seek(at, None), read.seek(at, None));
+            assert_eq!((ai, an, a.state().collect::<Vec<_>>(), &a.history), (bi, bn, b.state().collect::<Vec<_>>(), &b.history));
+        }
+        // The index goes with the demo's other files.
+        assert!(crate::matches::sessions::demo_files(1).iter().any(|name| name == "demo-1.idx" && store.has(name)));
+    }
+
+    #[test]
     fn an_output_kept_gzipped_before_still_plays() {
         let dir = crate::testing::TempDir::new("demostf-gz");
         let kept = DemoFiles { store: Store { dir: dir.join("store"), keys: None }, dem: false };
@@ -443,8 +482,14 @@ mod tests {
         let download: Download = &|_, _| panic!("kept: not downloaded");
         let got = fetch_with(&SharedHub::default(), 1, 20.0, &AtomicBool::new(false), Some(&kept), download, &Mutex::default(), &Unheard);
         let mut played = String::new();
-        packed::unpacked(&got.unwrap().unwrap()).unwrap().read_to_string(&mut played).unwrap();
+        let got = got.unwrap().unwrap();
+        packed::unpacked(&got).unwrap().read_to_string(&mut played).unwrap();
         assert!(played == text && text.lines().count() > 100);
+        // And has its index kept, once read.
+        let read = crate::matches::recording::Recording::indexed();
+        read.read_from(packed::unpacked(&got).unwrap(), "demo 1").unwrap();
+        kept.store.keep_index(1, &read, got.len());
+        assert_eq!(kept.store.demo_recording(1, &got).unwrap().told(), read.told());
     }
 
     #[test]

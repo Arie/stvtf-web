@@ -5,6 +5,7 @@
 //! starts a part, and nothing before it is dropped for that; what is more than [`KEEP_MS`](self::lines::KEEP_MS) old is,
 //! though chunks and marks keep their numbers.
 
+mod index;
 mod lines;
 mod parts;
 

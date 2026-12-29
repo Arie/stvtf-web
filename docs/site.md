@@ -33,8 +33,11 @@ viewers now, at most and in all, seconds watched, seconds since the latest snaps
 Fetched to disk (many at a time) and decoded (one at a time: it holds the file in memory) to
 stvtf output packed with zstd; the page says how far that is (`downloading 40%`, `decoding`). With
 `--sessions` the output is kept there as `demo-<id>.zst` (one kept gzipped before, `demo-<id>.gz`,
-still plays; and the file as `demo-<id>.dem`, where
-relays play it), so the next to open the demo waits for neither: for a month since last played,
+still plays; and the file as `demo-<id>.dem`, where relays play it), so the next to open the
+demo waits for neither. Beside it goes `demo-<id>.idx` once the output was read for its timeline:
+what reading every line found out (each line's play time, the match's state every 10 s, the
+marks), so the next time the timeline is there in under a second instead of after parsing it all
+again. They are kept for a month since last played,
 and 10 GB of them at most (`STVTF_DEMOS_GB`: 5 in au and sea, whose disks are small; the
 longest unplayed go first). Plays once at
 game speed, holding still while unwatched; everyone who opens it watches together. Ends like a

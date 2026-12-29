@@ -90,6 +90,7 @@ pub(crate) fn read_line(line: &str, name: &str, n: usize, skipped: &mut usize) -
 
 /// Play time of saved lines: the gaps between them, each capped so map loads and tick resets do
 /// not stall a replay.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Clock {
     /// Milliseconds played so far.
     pub(crate) play: u64,

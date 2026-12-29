@@ -41,6 +41,8 @@ pub struct Session {
     pub(super) pinned: bool,
     /// The demos.tf demo it plays instead of watching `server`.
     pub(super) demo: Option<u64>,
+    /// Where that demo's output is kept, and the index of its recording beside it.
+    pub(super) store: Option<Store>,
     /// For a demo made here with comms: the match, and the demo of it (`<load>-<tick>`), that it
     /// was made from.
     pub(super) comms_of: Option<(String, String)>,
@@ -92,7 +94,7 @@ impl crate::matches::demostf::Decoded for Session {
     fn begin(&self) {
         // No `prepare` meanwhile: that would read the output once it is there.
         self.preparing.store(true, Ordering::Relaxed);
-        *lock(&self.reading) = Some(Arc::new(Recording::default()));
+        *lock(&self.reading) = Some(Arc::new(Recording::indexed()));
     }
 
     fn line(&self, line: &stvtf::output::Stamped, text: &str) {
@@ -124,6 +126,7 @@ impl Session {
             reservation: AtomicU64::new(0),
             pinned,
             demo: None,
+            store: None,
             comms_of: None,
             stop: AtomicBool::new(false),
             done: AtomicBool::new(false),
@@ -250,6 +253,12 @@ impl Session {
             return Ok(r.clone());
         }
         let name = self.label();
+        let kept = self.store.as_ref().zip(self.demo);
+        if let (Some(Source::Output(packed)), Some((store, demo))) = (&*source, kept)
+            && let Some(r) = store.demo_recording(demo, packed)
+        {
+            return Ok(self.recording.get_or_init(|| Arc::new(r)).clone());
+        }
         let reader: Box<dyn std::io::Read + '_> = match &*source {
             Some(Source::File(path)) => replay::open(path)?,
             Some(Source::Output(packed)) => crate::matches::packed::unpacked(packed)?,
@@ -257,12 +266,24 @@ impl Session {
             None => bail!("a live match has no recording"),
         };
         // Its timeline shows as it is read.
-        let r = Arc::new(Recording::default());
+        let r = Arc::new(Recording::indexed());
         *lock(&self.reading) = Some(r.clone());
         let read = r.read_from(reader, &name);
         *lock(&self.reading) = None;
         read?;
+        if let (Some(Source::Output(packed)), Some((store, demo))) = (&*source, kept) {
+            store.keep_index(demo, &r, packed.len());
+        }
         Ok(self.recording.get_or_init(|| r).clone())
+    }
+
+    /// Its demo's packed `output` is there, to play and to read: if it was recorded as it was
+    /// decoded, the recording's index is kept beside the output.
+    pub(super) fn has_output(&self, output: Arc<Vec<u8>>) {
+        if let (Some(r), Some(store), Some(demo)) = (self.recording.get(), &self.store, self.demo) {
+            store.keep_index(demo, r, output.len());
+        }
+        *lock(&self.source) = Some(Source::Output(output));
     }
 
     pub fn reservation(&self) -> Option<u64> {

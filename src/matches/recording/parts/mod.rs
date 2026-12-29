@@ -8,7 +8,7 @@ mod part;
 mod recorded;
 
 pub(crate) use self::part::Part;
-pub(super) use self::part::{Header, Parts, Seed};
+pub(super) use self::part::{Header, PartState, Parts, Seed};
 
 #[cfg(test)]
 pub(crate) mod real_tests;

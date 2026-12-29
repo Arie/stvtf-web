@@ -76,6 +76,8 @@ pub(super) struct Inner {
     pub(super) header: Option<super::parts::Header>,
     /// The tick of the latest line that has one.
     pub(super) last_tick: Option<u32>,
+    /// What an index needs of the lines it is read from, if it is to be indexed.
+    pub(super) lined: Option<super::index::Lined>,
 }
 
 /// A score and a round won within this many milliseconds belong together, whichever came first.
@@ -146,6 +148,10 @@ impl Inner {
         self.chunks.drain(..n);
         self.dropped += n;
         self.start = self.chunks.first().map_or(self.start, |c| c.start);
+        if n > 0 {
+            // No longer all of what it was read from.
+            self.lined = None;
+        }
         let n = self.marks.partition_point(|m| m.at < self.start);
         self.marks.drain(..n);
         self.marks_dropped += n;
@@ -236,6 +242,9 @@ impl Inner {
             save = self.closed()?;
             let hub = lock(&self.scratch).checkpoint();
             self.chunks.push(Chunk { start: at, hub, seed: self.parts.seed(), lines: Vec::new() });
+            if let Some(lined) = &mut self.lined {
+                lined.firsts.push(lined.ats.len());
+            }
             self.fresh = false;
             if at.saturating_sub(self.start) > KEEP_MS + TRIM_MS {
                 self.trim(at - KEEP_MS);
@@ -247,6 +256,9 @@ impl Inner {
             self.rounds.push(at);
         }
         self.open.push(format!("{at}\t{text}"));
+        if let Some(lined) = &mut self.lined {
+            lined.ats.push(Some(at));
+        }
         self.count += 1;
         self.last_tick = stamped.line.tick().filter(|t| *t > 0).or(self.last_tick);
         self.mark(at, &stamped.line);
@@ -256,21 +268,24 @@ impl Inner {
 }
 
 impl Recording {
-    /// Saved stvtf output (as `stvtf replay` writes it); lines it cannot read are skipped.
+    /// A recording read from `reader` (see [`Recording::read_from`]).
+    #[cfg(test)]
     pub(crate) fn read(reader: impl Read, name: &str) -> Result<Recording> {
         let r = Recording::default();
         r.read_from(reader, name)?;
         Ok(r)
     }
 
-    /// Reads a new recording's lines from `reader`, as [`Recording::read`] does: its timeline can
-    /// be asked for meanwhile, as far as it is read (a long demo takes seconds).
+    /// Reads a new recording's lines from `reader`, saved stvtf output (as `stvtf replay` writes
+    /// it); lines it cannot read are skipped. Its timeline can be asked for meanwhile, as far as
+    /// it is read (a long demo takes seconds).
     pub(crate) fn read_from(&self, reader: impl Read, name: &str) -> Result<()> {
         let mut skipped = 0;
         for (n, text) in BufReader::new(reader).lines().enumerate() {
             let text = text?;
-            if let Some(stamped) = read_line(&text, name, n, &mut skipped) {
-                self.push(&stamped, &text)?;
+            match read_line(&text, name, n, &mut skipped) {
+                Some(stamped) => self.push(&stamped, &text)?,
+                None => self.skipped(),
             }
         }
         self.finish(name)

@@ -11,8 +11,8 @@ use anyhow::{Result, anyhow, bail};
 pub(crate) use super::address::is_public;
 pub(crate) use super::ids::{Own, demo_id, is_id, own_demo, random_id};
 use super::record::{LiveFile, record};
+use super::session::join;
 pub(crate) use super::session::{Listed, Session};
-use super::session::{Source, join};
 pub(crate) use super::store::{Store, demo_dem, demo_info};
 use crate::cli::{DEFAULT_TV_PASSWORD, parse_connect};
 use crate::matches::demostf;
@@ -250,6 +250,7 @@ impl Sessions {
         self.check_room(&mut map)?;
         let mut session = Session::new(demo_id(demo), SharedHub::default(), NOWHERE, String::new(), owner.map(str::to_string), false);
         session.demo = Some(demo);
+        session.store.clone_from(&self.store);
         let (of, made) = made.unzip();
         session.comms_of = of;
         if let Some(by) = by {
@@ -261,9 +262,11 @@ impl Sessions {
         let thread = std::thread::spawn(move || {
             crate::report::tag("match", &player.id);
             let made = made.as_deref().map(|m| m as demostf::Made);
-            if let Err(e) = demostf::play(&player.hub, demo, hz, &|| player.watched(), &player.stop, kept.as_ref(), made, &*player, &|gz| {
-                *lock(&player.source) = Some(Source::Output(gz));
-            }) {
+            if let Err(e) =
+                demostf::play(&player.hub, demo, hz, &|| player.watched(), &player.stop, kept.as_ref(), made, &*player, &|output| {
+                    player.has_output(output);
+                })
+            {
                 tracing::info!("match {} (demo {demo}) gave up: {e:#}", player.label());
             }
             player.done.store(true, Ordering::Relaxed);

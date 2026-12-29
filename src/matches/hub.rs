@@ -194,6 +194,71 @@ impl Hub {
         }
     }
 
+    /// This checkpoint as a file keeps it. Its feed's history is kept as what it adds to that of
+    /// `before`, the checkpoint kept just before it: a chunk's history is mostly the one before's.
+    pub(crate) fn kept(&self, before: Option<&Hub>) -> KeptHub {
+        let text = |line: &Option<Arc<str>>| line.as_deref().map(str::to_string);
+        // Where in the one before's history this one's begins, if it goes on from it: a line is
+        // the same line when it is the same allocation.
+        let shared = before.and_then(|b| {
+            let from = b.history.iter().position(|line| self.history.front().is_some_and(|first| Arc::ptr_eq(line, first)))?;
+            let same = b.history.len() - from <= self.history.len()
+                && b.history.iter().skip(from).zip(&self.history).all(|(a, b)| Arc::ptr_eq(a, b));
+            same.then_some((from, b.history.len() - from))
+        });
+        KeptHub {
+            status: text(&self.status),
+            server: text(&self.server),
+            world: text(&self.world),
+            snapshot: text(&self.snapshot),
+            map: self.map.clone(),
+            history_from: shared.map(|(from, _)| from),
+            history: self.history.iter().skip(shared.map_or(0, |(_, had)| had)).map(ToString::to_string).collect(),
+            changes: self.changes,
+            round_clock: self.round_clock,
+            tick: self.tick,
+            names: self.names.iter().map(|(id, seen)| (*id, seen.clone())).collect::<BTreeMap<_, _>>().into_iter().collect(),
+            tick_interval: self.tick_interval,
+            played: self.played,
+            paused: self.paused,
+            epoch: self.epoch,
+            steamids: self.steamids.clone(),
+        }
+    }
+
+    /// The checkpoint `kept` was made of, with `before` the one kept just before it; none if its
+    /// history goes on from more than `before` has.
+    pub(crate) fn from_kept(kept: KeptHub, before: Option<&Hub>) -> Option<Hub> {
+        let line = |text: Option<String>| text.map(Arc::<str>::from);
+        let mut history: VecDeque<Arc<str>> = match (kept.history_from, before) {
+            (Some(from), Some(before)) if from <= before.history.len() => before.history.iter().skip(from).cloned().collect(),
+            (Some(_), _) => return None,
+            (None, _) => VecDeque::new(),
+        };
+        history.extend(kept.history.into_iter().map(Arc::<str>::from));
+        let snapshot = line(kept.snapshot);
+        Some(Hub {
+            status: line(kept.status),
+            server: line(kept.server),
+            world: line(kept.world),
+            // As a checkpoint has it: the snapshot came in at some time.
+            snapshot_at: snapshot.is_some().then(Instant::now),
+            snapshot,
+            map: kept.map,
+            history,
+            changes: kept.changes,
+            round_clock: kept.round_clock,
+            tick: kept.tick,
+            names: kept.names.into_iter().collect(),
+            tick_interval: kept.tick_interval,
+            played: kept.played,
+            paused: kept.paused,
+            epoch: kept.epoch,
+            steamids: kept.steamids,
+            ..Hub::default()
+        })
+    }
+
     /// The latest status, server, world and snapshot lines: the match's state, without its feed.
     pub(crate) fn state(&self) -> impl Iterator<Item = &Arc<str>> {
         [&self.status, &self.server, &self.world, &self.snapshot].into_iter().flatten()
@@ -202,6 +267,30 @@ impl Hub {
     pub(crate) fn summary(&self) -> Summary {
         Summary { hostname: parse(self.server.as_ref()).map(|s: ServerSummary| s.hostname), snapshot: parse(self.snapshot.as_ref()) }
     }
+}
+
+/// A [`Hub::checkpoint`] as a file keeps it (see [`Hub::kept`]): all of it but the pages, a room's
+/// own lines and the times of this process.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct KeptHub {
+    status: Option<String>,
+    server: Option<String>,
+    world: Option<String>,
+    snapshot: Option<String>,
+    map: Option<String>,
+    /// Its history begins with the one before's from this line on (none: with none of it), then
+    /// has `history`.
+    history_from: Option<usize>,
+    history: Vec<String>,
+    changes: u64,
+    round_clock: Option<(u32, f64)>,
+    tick: Option<u32>,
+    names: Vec<(PlayerId, Seen)>,
+    tick_interval: Option<f64>,
+    played: u64,
+    paused: bool,
+    epoch: u64,
+    steamids: Vec<(String, PlayerId, Team, u32)>,
 }
 
 /// The fields of a kept line that `T` asks for.
@@ -226,7 +315,7 @@ struct Client {
 }
 
 /// A player's name and team, as last seen in a snapshot.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct Seen {
     name: String,
     team: Team,

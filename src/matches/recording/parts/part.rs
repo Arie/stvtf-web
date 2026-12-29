@@ -165,7 +165,7 @@ pub(super) fn is_play(line: &Line) -> bool {
 pub(in crate::matches::recording) struct Parts {
     pub(in crate::matches::recording) loads: Loads,
     /// Oldest first; the first from the recording's first line on.
-    pub(super) list: Vec<PartState>,
+    pub(in crate::matches::recording) list: Vec<PartState>,
 }
 
 impl Parts {

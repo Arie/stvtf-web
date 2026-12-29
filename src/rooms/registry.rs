@@ -336,8 +336,13 @@ impl Rooms {
             Source::Pinned(match_id) | Source::Live(match_id) => sessions.get(match_id)?.recording().ok()?,
             Source::Demo(demo) => self.shared(&format!("demo:{demo}"), || {
                 let output = store.take(&store.kept_output(*demo)?).ok()?;
-                let lines = crate::matches::packed::unpacked(&output).ok()?;
-                Some(Arc::new(Recording::read(lines, &format!("demo {demo}")).ok()?))
+                if let Some(r) = store.demo_recording(*demo, &output) {
+                    return Some(Arc::new(r));
+                }
+                let r = Recording::indexed();
+                r.read_from(crate::matches::packed::unpacked(&output).ok()?, &format!("demo {demo}")).ok()?;
+                store.keep_index(*demo, &r, output.len());
+                Some(Arc::new(r))
             })?,
         };
         if let Ok(marker) = store.take(&marker_file(id)) {

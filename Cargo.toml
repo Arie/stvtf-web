@@ -18,6 +18,8 @@ aes-gcm = "0.11"
 base64 = "0.23"
 # zlib-rs: faster than the default backend at gzipping a demo's lines (its output is about a sixth larger).
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+# A demo recording's index on disk: unlike JSON, it gives back the very floats it was given.
+ciborium = "0.2"
 # The lines of a match, kept and held in memory: zstd packs them several times faster than gzip, and smaller.
 zstd = "0.13"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
