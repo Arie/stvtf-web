@@ -280,9 +280,12 @@ fn download(
     Ok(true)
 }
 
-/// A demo file as packed stvtf output, the `extra` lines (in tick order) among its own at their
-/// ticks; `decoded` hears each line as it is written.
-fn decode(id: u64, demo: &[u8], snapshot_hz: f32, extra: Vec<Voice>, decoded: &dyn Decoded) -> Result<Vec<u8>> {
+/// A demo file as packed stvtf output, the `extra` lines among its own at their ticks;
+/// `decoded` hears each line as it is written.
+fn decode(id: u64, demo: &[u8], snapshot_hz: f32, mut extra: Vec<Voice>, decoded: &dyn Decoded) -> Result<Vec<u8>> {
+    // They come as they were recorded, people talking at once a little out of order: one behind
+    // would hold back those after it, and be written behind the lines it belongs before.
+    extra.sort_by_key(|v| v.tick);
     let mut packed = packed::packer()?;
     let mut written: Result<()> = Ok(());
     // A line's text is written once, for the output and for whoever hears it.
@@ -468,6 +471,47 @@ mod tests {
         }
         // The index goes with the demo's other files.
         assert!(crate::matches::sessions::demo_files(1).iter().any(|name| name == "demo-1.idx" && store.has(name)));
+    }
+
+    #[test]
+    fn extra_voice_lines_are_among_a_demos_lines_in_tick_order_whatever_theirs() {
+        let said = |tick: u32, who: &str| Voice {
+            tick,
+            player: None,
+            steamid: who.into(),
+            rate: 24_000,
+            frames: vec!["aA==".into()],
+            injected: true,
+            pause: false,
+            team: None,
+            name: None,
+        };
+        // Two people talking at once, as recorded: the second a little behind the first.
+        let own = lines(&decode(1, &recorded(), 20.0, Vec::new(), &Unheard).unwrap());
+        let ticks: Vec<u32> = own.iter().filter_map(|l| l.line.tick()).filter(|t| *t > 0).collect();
+        let (first, last) = (ticks[0], *ticks.last().unwrap());
+        let extra = vec![
+            said(first + 400, "discord:1"),
+            said(first + 396, "discord:2"),
+            said(first + 404, "discord:1"),
+            said(last + 9, "discord:2"),
+        ];
+        let with = lines(&decode(1, &recorded(), 20.0, extra, &Unheard).unwrap());
+        assert_eq!(with.len(), own.len() + 4);
+        let voices: Vec<u32> = with.iter().filter_map(|l| if let Line::Voice(v) = &l.line { Some(v.tick) } else { None }).collect();
+        assert_eq!(voices, [first + 396, first + 400, first + 404, last + 9]);
+        // No voice line is behind the line before it, so the match plays as long as without.
+        let mut before = 0;
+        for l in &with {
+            let Some(tick) = l.line.tick().filter(|t| *t > 0) else { continue };
+            assert!(!matches!(l.line, Line::Voice(_)) || tick >= before, "voice at {tick} after {before}");
+            before = tick;
+        }
+        let played = |lines: &[Stamped]| {
+            let mut clock = crate::matches::replay::Clock::default();
+            lines.iter().map(|l| clock.at(l)).last().unwrap()
+        };
+        assert_eq!(played(&with[..with.len() - 1]), played(&own));
     }
 
     #[test]
