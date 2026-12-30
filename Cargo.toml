@@ -79,3 +79,4 @@ tempfile = "3"
 # assertions and overflow checks stay on.
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
