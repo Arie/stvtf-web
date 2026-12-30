@@ -16,6 +16,9 @@ use crate::matches::hub::{SharedHub, default_tick_interval, publish};
 const REPLAY_PAUSE: Duration = if cfg!(test) { Duration::from_millis(1) } else { Duration::from_secs(3) };
 const REPLAY_POLL: Duration = Duration::from_millis(250);
 const MAX_REPLAY_GAP_MS: u64 = 1000;
+/// A line this little behind the one before it is late, not a tick reset: the clock is not
+/// turned back for it. (Voice from Discord among a demo's lines was up to 120 ms behind.)
+const LATE_MS: u64 = 1000;
 
 /// Plays a saved stvtf output (gzipped if it ends in `.gz`) on a loop, each pass as a new match,
 /// holding still whenever `play` says nobody is watching.
@@ -120,11 +123,16 @@ impl Clock {
             self.interval = server.tick_interval;
         }
         if let Some(t) = line_time(stamped, self.interval) {
+            self.timed = true;
             if let Some(prev) = self.last {
+                // A late line happens now. Turned back for it, the clock would count the time
+                // up to the next line twice.
+                if t < prev && prev - t <= LATE_MS {
+                    return self.play;
+                }
                 self.play += t.saturating_sub(prev).min(MAX_REPLAY_GAP_MS);
             }
             self.last = Some(t);
-            self.timed = true;
         }
         self.play
     }
@@ -185,6 +193,18 @@ mod tests {
         assert_eq!(line_time(&status, tick), None);
         let loading: Stamped = serde_json::from_str(r#"{"type":"round_active","tick":0}"#).unwrap();
         assert_eq!(line_time(&loading, tick), None, "tick 0 is a map load, not a time");
+    }
+
+    #[test]
+    fn a_line_a_little_behind_does_not_lengthen_the_play_time() {
+        let at =
+            |clock: &mut Clock, tick: u32| clock.at(&serde_json::from_str(&format!(r#"{{"type":"round_active","tick":{tick}}}"#)).unwrap());
+        let mut clock = Clock::default();
+        // Ticks of 15 ms. The line at 1038 is late: it plays with the one before it, and the
+        // next is 30 ms after that one, not 60.
+        assert_eq!([1000, 1040, 1038, 1042].map(|tick| at(&mut clock, tick)), [0, 600, 600, 630]);
+        // A new map counts its ticks from the start again: that is no late line.
+        assert_eq!([100, 140].map(|tick| at(&mut clock, tick)), [630, 1230]);
     }
 
     fn recording(map: &str) -> String {

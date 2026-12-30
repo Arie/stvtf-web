@@ -20,7 +20,9 @@ use crate::sync::lock;
 
 /// Counts the changes to what a recording makes of a demo's lines (its chunks, marks, parts,
 /// checkpoints): an index of another version is not used, and the output read anew.
-const VERSION: u32 = 1;
+///
+/// 2: a line a little behind the one before it no longer turns the clock back.
+const VERSION: u32 = 2;
 
 /// What a recording that is to be indexed notes of the lines it is read from, in their order.
 #[derive(Default)]
