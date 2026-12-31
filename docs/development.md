@@ -42,6 +42,9 @@ CI (`.github/workflows/ci.yml`) runs `script/test` on every push to `main`, ever
 and weekly for advisories and fixes in the image's packages. It checks out `Arie/stvtf` beside
 this repository for the `../stvtf` dependency. stvtf is public, so that checkout needs no key.
 
+CodeQL (`.github/workflows/codeql.yml`) reads `app/` and the workflows on the same occasions;
+what it finds is under the repository's Security tab.
+
 Dependabot cannot update the crates, because of the `../stvtf` path. The weekly run lists in its
 summary what `cargo update` would change, and the crates with a newer release that `Cargo.toml`
 does not allow. It only reports; cargo-deny fails for an advisory.
