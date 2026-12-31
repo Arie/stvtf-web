@@ -79,11 +79,16 @@ impl Own {
 }
 
 /// The number a demo that is ours plays under: the same for the same `key` (FNV-1a), in a
-/// process after this one too.
+/// process after this one too. For keys nobody outside picks: a file's comes from its SHA-256,
+/// by [`own_numbered`].
 pub(crate) fn own_demo(kind: Own, key: &str) -> u64 {
-    let hash = key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    own_numbered(kind, key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)))
+}
+
+/// The number of a demo of ours of `kind`, the rest of it from `bits`.
+pub(crate) fn own_numbered(kind: Own, bits: u64) -> u64 {
     let kind = Own::ALL.iter().position(|k| *k == kind).unwrap_or(0) as u64;
-    OWN_DEMOS | (kind << KIND_SHIFT) | (hash & (KIND_BIT - 1))
+    OWN_DEMOS | (kind << KIND_SHIFT) | (bits & (KIND_BIT - 1))
 }
 
 /// Whether demo `demo` is one of ours: demos.tf has none by that number.

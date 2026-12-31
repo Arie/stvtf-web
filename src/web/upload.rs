@@ -23,6 +23,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
+use sha2::{Digest, Sha256};
 
 use super::asked::{Visit, answer};
 use super::client::counted;
@@ -131,19 +132,22 @@ pub(super) struct Finish {
     name: String,
 }
 
-/// The number an uploaded demo plays under: the same for the same file, whoever sends it.
-fn number_of(path: &std::path::Path, kind: sessions::Own) -> Result<u64> {
-    let mut file = std::fs::File::open(path)?;
-    let (mut hash, mut len, mut chunk) = (0xcbf2_9ce4_8422_2325_u64, 0u64, vec![0u8; 1 << 20]);
+/// The SHA-256 of the file at `path`.
+fn sha256_of(path: &std::path::Path) -> Result<[u8; 32]> {
+    let (mut file, mut hash, mut chunk) = (std::fs::File::open(path)?, Sha256::new(), vec![0u8; 1 << 20]);
     loop {
         let n = file.read(&mut chunk)?;
         if n == 0 {
-            break;
+            return Ok(hash.finalize().into());
         }
-        len += n as u64;
-        hash = chunk[..n].iter().fold(hash, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+        hash.update(&chunk[..n]);
     }
-    Ok(sessions::own_demo(kind, &format!("up-{hash:016x}-{len}")))
+}
+
+/// What is known of the demo kept under number `demo`, if one is.
+fn kept_as(store: &Store, demo: u64) -> Option<serde_json::Value> {
+    let info = serde_json::from_slice(&std::fs::read(store.dir.join(demo_info(demo))).ok()?).ok()?;
+    (store.kept_output(demo).is_some() || store.has(&demo_dem(demo))).then_some(info)
 }
 
 /// The uploads kept whose info is `theirs`: each one's number and info.
@@ -207,20 +211,34 @@ pub(super) fn keep(store: &Store, part: &std::path::Path, name: &str, by: Option
     std::fs::File::open(part).context("No such upload")?.read_exact(&mut head).context("Not a demo")?;
     let header = stvtf::demo::Header::parse(&head).ok().filter(|h| h.game == "tf").context("Not a TF2 demo")?;
     let pov = header.client != STV_CLIENT;
-    let demo = number_of(part, if pov { sessions::Own::Pov } else { sessions::Own::Demo })?;
-    let known = store.has(&demo_info(demo)) && (store.kept_output(demo).is_some() || store.has(&demo_dem(demo)));
-    if known {
-        // Sent before, by them or another: the one kept plays.
-        std::fs::remove_file(part)?;
-        return Ok(demo);
+    let (kind, sha) = (if pov { sessions::Own::Pov } else { sessions::Own::Demo }, sha256_of(part)?);
+    let sha256 = sha.iter().fold(String::new(), |hex, b| format!("{hex}{b:02x}"));
+    // Its number is the start of its SHA-256, the same whoever sends it. A number is only 50 bits,
+    // so another file can be made to have it: then it is the hash's next 8 bytes, and so on.
+    let numbers = sha.as_chunks::<8>().0.iter().map(|c| sessions::own_numbered(kind, u64::from_be_bytes(*c)));
+    let mut free = None;
+    for demo in numbers {
+        match kept_as(store, demo) {
+            // Sent before, by them or another: the one kept plays.
+            Some(info) if info["sha256"].as_str() == Some(&sha256) => {
+                std::fs::remove_file(part)?;
+                return Ok(demo);
+            }
+            Some(_) => {}
+            None => {
+                free = Some(demo);
+                break;
+            }
+        }
     }
+    let demo = free.context("Not kept")?;
     // Their previous upload goes.
     for (old, _) in by.map_or_default(|by| kept(store, |info| info["by"].as_str() == Some(by))) {
         forget(store, old);
     }
     std::fs::rename(part, store.dir.join(demo_dem(demo)))?;
     let name: String = name.chars().filter(|c| !c.is_control()).take(100).collect();
-    let info = serde_json::json!({ "by": by, "uid": uid, "pov": pov, "name": name, "map": header.map });
+    let info = serde_json::json!({ "by": by, "uid": uid, "pov": pov, "name": name, "map": header.map, "sha256": sha256 });
     std::fs::write(store.dir.join(demo_info(demo)), info.to_string())?;
     Ok(demo)
 }

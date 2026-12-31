@@ -232,3 +232,30 @@ fn a_part_that_makes_the_demo_too_big_is_refused_and_not_kept() {
     assert!(refused.starts_with("HTTP/1.1 413") && refused.ends_with("Too big"), "{refused}");
     assert_eq!(std::fs::metadata(&part).unwrap().len(), upload::MAX_DEMO);
 }
+
+#[test]
+fn a_demos_number_is_from_its_sha256_and_another_file_under_that_number_does_not_pass_for_it() {
+    let dir = TempDir::new("uploads-numbers");
+    let store = sessions::Store { dir: dir.to_path_buf(), keys: None };
+    let demo = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../stvtf/tests/fixtures/tc_hydro.dem")).unwrap();
+    let keep = |bytes: &[u8], by| {
+        let part = dir.join("demo-up-x.part");
+        std::fs::write(&part, bytes).unwrap();
+        upload::keep(&store, &part, "x.dem", Some(by), None).unwrap()
+    };
+    let info = |n| std::fs::read_to_string(dir.join(sessions::demo_info(n))).unwrap();
+    let first = keep(&demo, "steam:1");
+    let sha = info(first).split(r#""sha256":""#).nth(1).unwrap()[..64].to_string();
+    assert_eq!(u64::from_str_radix(&sha[..16], 16).unwrap() & ((1 << 50) - 1), first & ((1 << 50) - 1), "{sha}");
+    assert_eq!(keep(&demo, "steam:2"), first, "the same file, the same number");
+    // Another file was kept under its number (made to get it, or from before numbers were hashes):
+    // the demo is kept under its next number, and from then on is known there.
+    for other in [info(first).replace(&sha, &"0".repeat(64)), r#"{"by":"steam:1","name":"old.dem"}"#.to_string()] {
+        std::fs::write(dir.join(sessions::demo_info(first)), other).unwrap();
+        let second = keep(&demo, "steam:2");
+        assert_ne!(second, first);
+        assert!(info(second).contains(&sha) && !info(first).contains(&sha));
+        assert_eq!(keep(&demo, "steam:3"), second);
+        assert!(store.has(&sessions::demo_dem(first)), "the other stays");
+    }
+}

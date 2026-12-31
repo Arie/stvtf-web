@@ -52,7 +52,9 @@ unpacked to no more than that, whatever it says of itself) from whoever is signe
 signs in, from anyone) and plays it as a match of its own at `/w/demo/<id>/` (a player's own at
 `/w/pov/<id>/`), where a room is opened on it like on any other. A `SourceTV` demo, or a player's own: that one has only what
 that player's game was sent, so players out of their sight stand where they were last seen, and
-TF2 in its room watches as that player. The same file sent again, by anyone, is the one kept.
+TF2 in its room watches as that player. The same file sent again, by anyone, is the one kept:
+its id is from its SHA-256, which is kept with it, so another file made to get the same id does
+not pass for it (the demo then gets its next id).
 
 Kept as a demos.tf demo is (30 days since last played, within the same budget), and one of one
 person: another takes its place.

@@ -16,6 +16,8 @@ lzma-rs = "0.3"
 ureq = "3.6"
 aes-gcm = "0.11"
 base64 = "0.23"
+# An uploaded demo's id is from its SHA-256.
+sha2 = { version = "0.11", default-features = false }
 # zlib-rs: faster than the default backend at gzipping a demo's lines (its output is about a sixth larger).
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # A demo recording's index on disk: unlike JSON, it gives back the very floats it was given.
