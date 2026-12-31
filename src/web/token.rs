@@ -8,6 +8,11 @@
 //! that in a cookie sealed the same way (see [`User`]). A sign-in token signs in once; with a
 //! `"state"` (the `state` we sent the browser to the site with), only the browser that began
 //! that sign-in.
+//!
+//! The key shared with the site is used only for what crosses to or from it: its tokens, and
+//! those we make for it to open. What only we seal and open (the cookie, the files of a store)
+//! has a key of its own each, derived from the shared one with HKDF-SHA256, so nothing sealed for
+//! one purpose opens as another.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -17,7 +22,9 @@ use aes_gcm::aead::{Aead, Generate, Key, KeyInit, Nonce};
 use anyhow::{Result, anyhow, bail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 
 /// What a site's token says: the match to watch, for whom, and until when (Unix seconds).
 #[derive(Deserialize)]
@@ -75,7 +82,11 @@ pub struct Start {
 }
 
 pub struct Keys {
-    cipher: Aes256Gcm,
+    /// The key shared with the site: opens its tokens, seals those it opens.
+    site: Aes256Gcm,
+    /// Our own keys, derived from the shared one: the signed-in user's cookie, and a store's files.
+    cookie: Aes256Gcm,
+    files: Aes256Gcm,
     /// The sign-in tokens this process took, until when each is good: none signs in twice here.
     used: Mutex<HashMap<Vec<u8>, u64>>,
 }
@@ -84,6 +95,35 @@ pub struct Keys {
 const KEY_BYTES: usize = 32;
 const NONCE_BYTES: usize = 12;
 const TAG_BYTES: usize = 16;
+
+/// What each derived key is for, as HKDF's `info`. A changed label is another key: what the old
+/// one sealed no longer opens.
+const COOKIE_KEY: &[u8] = b"stv.tf user cookie v1";
+const FILES_KEY: &[u8] = b"stv.tf stored files v1";
+
+/// The key for `purpose`, derived from the shared key `shared`.
+fn derived(shared: &[u8], purpose: &[u8]) -> Aes256Gcm {
+    let mut key = [0; KEY_BYTES];
+    Hkdf::<Sha256>::new(None, shared).expand(purpose, &mut key).expect("internal error: HKDF-SHA256 gives 32 bytes");
+    Aes256Gcm::new(&key.into())
+}
+
+/// 12-byte random nonce | ciphertext | tag, the layout of the tokens.
+fn sealed(key: &Aes256Gcm, plain: &[u8]) -> Vec<u8> {
+    let nonce = Nonce::<Aes256Gcm>::generate();
+    let mut out = nonce.to_vec();
+    out.extend(key.encrypt(&nonce, plain).expect("internal error: AES-GCM cannot encrypt a buffer in memory"));
+    out
+}
+
+fn opened(key: &Aes256Gcm, sealed: &[u8]) -> Result<Vec<u8>> {
+    if sealed.len() < NONCE_BYTES + TAG_BYTES {
+        bail!("too short");
+    }
+    let (nonce, data) = sealed.split_at(NONCE_BYTES);
+    let nonce = Nonce::<Aes256Gcm>::try_from(nonce)?;
+    key.decrypt(&nonce, data).map_err(|_| anyhow!("does not decrypt with this key"))
+}
 
 impl Keys {
     /// The shared key as 64 hex digits.
@@ -97,35 +137,33 @@ impl Keys {
             .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16))
             .collect::<Result<Vec<u8>, _>>()
             .map_err(|_| anyhow!("cannot use the token key: it must be hex"))?;
-        let cipher = Aes256Gcm::new_from_slice(&bytes).map_err(|_| anyhow!("cannot use the token key"))?;
-        Ok(Keys { cipher, used: Mutex::default() })
+        Self::of(&bytes)
     }
 
     /// A key made up now, that nobody else has.
     pub fn random() -> Self {
-        Keys { cipher: Aes256Gcm::new(&Key::<Aes256Gcm>::generate()), used: Mutex::default() }
+        Self::of(&Key::<Aes256Gcm>::generate()).expect("internal error: a made-up key is 32 bytes")
     }
 
-    /// 12-byte random nonce | ciphertext | tag, the layout of the tokens.
-    pub fn seal(&self, plain: &[u8]) -> Vec<u8> {
-        let nonce = Nonce::<Aes256Gcm>::generate();
-        let mut out = nonce.to_vec();
-        out.extend(self.cipher.encrypt(&nonce, plain).expect("internal error: AES-GCM cannot encrypt a buffer in memory"));
-        out
+    fn of(shared: &[u8]) -> Result<Self> {
+        let site = Aes256Gcm::new_from_slice(shared).map_err(|_| anyhow!("cannot use the token key"))?;
+        Ok(Keys { site, cookie: derived(shared, COOKIE_KEY), files: derived(shared, FILES_KEY), used: Mutex::default() })
     }
 
-    pub fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>> {
-        if sealed.len() < NONCE_BYTES + TAG_BYTES {
-            bail!("too short");
-        }
-        let (nonce, data) = sealed.split_at(NONCE_BYTES);
-        let nonce = Nonce::<Aes256Gcm>::try_from(nonce)?;
-        self.cipher.decrypt(&nonce, data).map_err(|_| anyhow!("does not decrypt with this key"))
+    /// A store's file, sealed with the key for files.
+    pub fn seal_file(&self, plain: &[u8]) -> Vec<u8> {
+        sealed(&self.files, plain)
+    }
+
+    /// What [`Keys::seal_file`] sealed. One from before the keys were derived was sealed with
+    /// the shared key, and still opens.
+    pub fn open_file(&self, sealed: &[u8]) -> Result<Vec<u8>> {
+        opened(&self.files, sealed).or_else(|_| opened(&self.site, sealed))
     }
 
     fn claims(&self, token: &str, now: u64) -> Result<Claims> {
         let raw = URL_SAFE_NO_PAD.decode(token.trim()).map_err(|_| anyhow!("malformed token"))?;
-        let plain = self.unseal(&raw).map_err(|_| anyhow!("invalid token"))?;
+        let plain = opened(&self.site, &raw).map_err(|_| anyhow!("invalid token"))?;
         let claims: Claims = serde_json::from_slice(&plain).map_err(|_| anyhow!("invalid token"))?;
         if claims.exp < now {
             bail!("this link has expired; open the match again from the site");
@@ -145,12 +183,12 @@ impl Keys {
 
     /// A token that asks a site who Discord user `discord` is, good for a minute from `now`.
     pub fn link_token(&self, discord: &str, now: u64) -> String {
-        URL_SAFE_NO_PAD.encode(self.seal(serde_json::json!({ "link": discord, "exp": now + 60 }).to_string().as_bytes()))
+        URL_SAFE_NO_PAD.encode(sealed(&self.site, serde_json::json!({ "link": discord, "exp": now + 60 }).to_string().as_bytes()))
     }
 
     /// A token that asks a site how its league knows players, good for a minute from `now`.
     pub fn league_token(&self, now: u64) -> String {
-        URL_SAFE_NO_PAD.encode(self.seal(serde_json::json!({ "league": true, "exp": now + 60 }).to_string().as_bytes()))
+        URL_SAFE_NO_PAD.encode(sealed(&self.site, serde_json::json!({ "league": true, "exp": now + 60 }).to_string().as_bytes()))
     }
 
     /// Whether `token` lets its holder list the matches.
@@ -185,12 +223,14 @@ impl Keys {
     /// `user`'s cookie, good for [`SIGNED_IN_FOR`] from `now`.
     pub fn keep(&self, user: &User, now: u64) -> String {
         let kept = Kept { user: user.clone(), exp: now + SIGNED_IN_FOR };
-        URL_SAFE_NO_PAD.encode(self.seal(&serde_json::to_vec(&kept).expect("internal error: a user does not serialize")))
+        URL_SAFE_NO_PAD.encode(sealed(&self.cookie, &serde_json::to_vec(&kept).expect("internal error: a user does not serialize")))
     }
 
-    /// The user a cookie from [`Keys::keep`] keeps, while it lasts.
+    /// The user a cookie from [`Keys::keep`] keeps, while it lasts. A cookie from before the keys
+    /// were derived was sealed with the shared key, and still signs in until it runs out.
     pub fn kept(&self, cookie: &str, now: u64) -> Option<User> {
-        let plain = self.unseal(&URL_SAFE_NO_PAD.decode(cookie).ok()?).ok()?;
+        let sealed = URL_SAFE_NO_PAD.decode(cookie).ok()?;
+        let plain = opened(&self.cookie, &sealed).or_else(|_| opened(&self.site, &sealed)).ok()?;
         let kept: Kept = serde_json::from_slice(&plain).ok()?;
         (kept.exp >= now).then_some(kept.user)
     }
@@ -201,7 +241,7 @@ impl Keys {
 pub fn seal(key_hex: &str, json: &str, nonce: [u8; NONCE_BYTES]) -> String {
     let keys = Keys::from_hex(key_hex).unwrap();
     let mut raw = nonce.to_vec();
-    raw.extend(keys.cipher.encrypt(&nonce.into(), json.as_bytes()).unwrap());
+    raw.extend(keys.site.encrypt(&nonce.into(), json.as_bytes()).unwrap());
     URL_SAFE_NO_PAD.encode(raw)
 }
 
@@ -285,10 +325,72 @@ mod tests {
     fn the_token_that_asks_who_someone_is_names_them_and_until_when() {
         let keys = Keys::from_hex(&"33".repeat(32)).unwrap();
         let token = keys.link_token("77", 1000);
-        let plain = keys.unseal(&URL_SAFE_NO_PAD.decode(&token).unwrap()).unwrap();
+        let plain = opened(&keys.site, &URL_SAFE_NO_PAD.decode(&token).unwrap()).unwrap();
         let claims: serde_json::Value = serde_json::from_slice(&plain).unwrap();
         assert_eq!(claims, serde_json::json!({ "link": "77", "exp": 1060 }));
+        // The site opens it, and the league's, with the key it shares.
+        let league = opened(&keys.site, &URL_SAFE_NO_PAD.decode(keys.league_token(1000)).unwrap()).unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&league).unwrap(), serde_json::json!({ "league": true, "exp": 1060 }));
     }
+
+    /// `json` sealed with `key` as a cookie or token is.
+    fn sealed_with(key: &Aes256Gcm, json: &str) -> String {
+        URL_SAFE_NO_PAD.encode(sealed(key, json.as_bytes()))
+    }
+
+    const USER: &str = r#"{"uid":"7656","name":"x","streamer":true,"exp":2000}"#;
+
+    #[test]
+    fn what_is_sealed_for_one_purpose_does_not_open_as_another() {
+        let keys = Keys::from_hex(KEY).unwrap();
+        let user = User { uid: "7656".into(), name: "x".into(), streamer: true };
+        // A cookie is no file and no token, whatever is in it.
+        let cookie = keys.keep(&user, 1000);
+        assert!(keys.open_file(&URL_SAFE_NO_PAD.decode(&cookie).unwrap()).is_err());
+        assert!(opened(&keys.site, &URL_SAFE_NO_PAD.decode(&cookie).unwrap()).is_err(), "not with the key the site has");
+        for claims in
+            [r#"{"connect":"1.2.3.4:27020","exp":2000}"#, r#"{"list":true,"exp":2000}"#, r#"{"signin":{"uid":"1","name":"x"},"exp":2000}"#]
+        {
+            let as_cookie = sealed_with(&keys.cookie, claims);
+            assert!(keys.open(&as_cookie, 1000).is_err() && keys.open_list(&as_cookie, 1000).is_err(), "{claims}");
+            assert!(keys.open_signin(&as_cookie, "s", 1000).is_err(), "{claims}");
+            let as_file = sealed_with(&keys.files, claims);
+            assert!(keys.open(&as_file, 1000).is_err() && keys.open_list(&as_file, 1000).is_err(), "{claims}");
+            assert!(keys.open_signin(&as_file, "s", 1000).is_err(), "{claims}");
+        }
+        // A file is no cookie, and the site cannot read it.
+        let file = keys.seal_file(USER.as_bytes());
+        assert_eq!(keys.kept(&URL_SAFE_NO_PAD.encode(&file), 1000), None);
+        assert!(opened(&keys.site, &file).is_err() && opened(&keys.cookie, &file).is_err());
+        assert_eq!(keys.open_file(&file).unwrap(), USER.as_bytes());
+        // Another shared key, other keys of our own.
+        let other = Keys::from_hex(&"ee".repeat(32)).unwrap();
+        assert!(other.open_file(&file).is_err() && other.kept(&cookie, 1000).is_none());
+    }
+
+    #[test]
+    fn cookies_and_files_sealed_with_the_shared_key_before_still_open() {
+        let keys = Keys::from_hex(KEY).unwrap();
+        let before = sealed_with(&keys.site, USER);
+        assert_eq!(keys.kept(&before, 1000), Some(User { uid: "7656".into(), name: "x".into(), streamer: true }));
+        assert_eq!(keys.kept(&before, 2001), None, "until it runs out");
+        assert_eq!(keys.open_file(&sealed(&keys.site, b"a match")).unwrap(), b"a match");
+        // What is sealed now is not sealed with the shared key.
+        assert!(opened(&keys.site, &keys.seal_file(b"a match")).is_err());
+    }
+
+    /// The derived keys stay the same across releases: cookies and files outlive a change of the
+    /// crates.
+    #[test]
+    fn opens_a_cookie_and_a_file_sealed_with_the_keys_derived_today() {
+        let keys = Keys::from_hex(KEY).unwrap();
+        assert_eq!(keys.kept(COOKIE_TODAY, 1000).map(|u| u.uid), Some("7656".into()));
+        assert_eq!(keys.open_file(&URL_SAFE_NO_PAD.decode(FILE_TODAY).unwrap()).unwrap(), b"a match");
+    }
+
+    const COOKIE_TODAY: &str =
+        "CQkJCQkJCQkJCQkJICWhq81QghzrbrhbxKuGVkZO-WO2tBSz_2mtFEwbHpVnSUw8vNW_NWawYodvNQsldc-JVFG21GrA1rcZUFDeDqWC8K8";
+    const FILE_TODAY: &str = "CQkJCQkJCQkJCQkJK2QKT0FATKPNzZLxRT2twBZWgOZGlE8";
 
     /// Cookies and the site's tokens outlive a change of the crypto crate.
     #[test]
@@ -301,10 +403,13 @@ mod tests {
     #[test]
     fn seals_and_unseals() {
         let keys = Keys::from_hex(KEY).unwrap();
-        let a = keys.seal(b"secret");
-        assert_ne!(a, keys.seal(b"secret"), "fresh nonce each time");
-        assert_eq!(keys.unseal(&a).unwrap(), b"secret");
-        assert!(Keys::from_hex(&"ee".repeat(32)).unwrap().unseal(&a).is_err());
+        let a = keys.seal_file(b"secret");
+        assert_ne!(a, keys.seal_file(b"secret"), "fresh nonce each time");
+        assert_eq!(keys.open_file(&a).unwrap(), b"secret");
+        assert!(Keys::from_hex(&"ee".repeat(32)).unwrap().open_file(&a).is_err());
+        let made_up = Keys::random();
+        assert_eq!(made_up.open_file(&made_up.seal_file(b"secret")).unwrap(), b"secret");
+        assert!(Keys::random().open_file(&made_up.seal_file(b"secret")).is_err());
     }
 
     #[test]
@@ -334,9 +439,9 @@ mod tests {
     #[test]
     fn sealed_data_too_short_to_be_any_is_refused_without_a_panic() {
         let keys = Keys::from_hex(KEY).unwrap();
-        assert_eq!(keys.unseal(&keys.seal(b"")).unwrap(), b"", "just a nonce and a tag");
+        assert_eq!(keys.open_file(&keys.seal_file(b"")).unwrap(), b"", "just a nonce and a tag");
         for short in [&b""[..], b"short", &[0; NONCE_BYTES], &[0; NONCE_BYTES + TAG_BYTES - 1]] {
-            assert_eq!(keys.unseal(short).unwrap_err().to_string(), "too short", "{} bytes", short.len());
+            assert_eq!(keys.open_file(short).unwrap_err().to_string(), "too short", "{} bytes", short.len());
         }
     }
 

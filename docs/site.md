@@ -16,6 +16,14 @@ does not list, a list token starts nothing.
 | `{"list": true, "exp"}`                          | `GET /matches` with `Authorization: Bearer TOKEN`                                                  |
 | `{"signin": {"uid", "name", "streamer"}, "exp"}` | sign-in, see below                                                                                 |
 
+The site seals these with the shared key itself, as it opens the two stv.tf makes for it: the
+one that asks who a Discord user is (`{"link", "exp"}`) and the one that asks for league names
+(`{"league": true, "exp"}`). What only stv.tf seals and opens has keys of its own, derived from
+the shared one with HKDF-SHA256 (no salt; `info` is `stv.tf user cookie v1` for the `stvtf_user`
+cookie, `stv.tf stored files v1` for the files in `--sessions`): a token is no cookie and no
+file, and the other way round. Cookies and files sealed with the shared key, from before the
+keys were derived, still open.
+
 With a key set, matches start from start links, and from the front page (`/`: a connect string,
 a demos.tf link or an upload) for whoever is signed in, as theirs. The SourceTV password is never
 readable in a URL.

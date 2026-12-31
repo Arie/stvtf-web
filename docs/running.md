@@ -71,7 +71,8 @@ asked for again. It cannot be combined with `STVTF_TOKEN_KEY`.
 
 ## Sessions
 
-`--sessions DIR` keeps a file per match (sealed with `STVTF_TOKEN_KEY` when set) and picks them up
+`--sessions DIR` keeps a file per match (sealed with a key derived from `STVTF_TOKEN_KEY` when
+set, see [tokens](site.md#tokens)) and picks them up
 on start, same links, same feed: a restart is a pause of a second or two. Rooms are saved there
 too, see [rooms](rooms.md#across-restarts).
 

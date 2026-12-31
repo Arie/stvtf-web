@@ -47,6 +47,8 @@ opentelemetry = "0.33.1"
 opentelemetry_sdk = "0.33.1"
 opentelemetry-appender-tracing = "0.33.1"
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["logs", "http-proto", "reqwest-blocking-client"] }
+hkdf = "0.13"
+sha2 = "0.11"
 
 [profile.release]
 debug = 1
