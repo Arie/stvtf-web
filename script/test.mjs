@@ -48,6 +48,17 @@ const TASKS = {
   },
   // Fetches the advisory database.
   "cargo-deny": { section: "audit", cmd: "cargo deny --locked check" },
+  // Builds the image as a deploy does (the context is the directory holding stvtf and stvtf-web)
+  // and fails on a HIGH or CRITICAL vulnerability that has a fix: in a Debian package of the base
+  // image or a crate in the binary. IMAGE_FRESH=1 pulls the base images and builds without the
+  // cache. Fetches trivy's database.
+  "image-scan": {
+    section: "image",
+    cmd:
+      "docker build --quiet ${IMAGE_FRESH:+--pull --no-cache} -f Dockerfile -t stvtf-web:scan .. && " +
+      "trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --quiet " +
+      "--table-mode detailed stvtf-web:scan",
+  },
 };
 const SECTIONS = [...new Set(Object.values(TASKS).map(t => t.section))];
 

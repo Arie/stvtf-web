@@ -45,7 +45,7 @@ run = "script/test"
 
 [tasks.check]
 description = "Run the quick checks, as the pre-commit hook does"
-run = "script/test --parallel --skip cargo-test,browser,cargo-deny"
+run = "script/test --parallel --skip cargo-test,browser,cargo-deny,image-scan"
 
 [tasks.lock-check]
 description = "Check that mise.lock matches mise.toml"

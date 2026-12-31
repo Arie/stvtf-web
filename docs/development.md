@@ -12,7 +12,7 @@ Before pushing, run what CI runs:
 mise run setup                     # once: the tools mise.toml pins, ESLint, Prettier and tsc, the git hooks
 script/test                        # every check; -p in parallel (also `mise run test`)
 script/test --fix                  # cargo +nightly fmt, ESLint fixes, Prettier, then the rest
-script/test -s checks              # a section (checks, tests, audit); -t clippy,tsc some checks, --skip others
+script/test -s checks              # a section (checks, tests, audit, image); -t clippy,tsc some checks, --skip others
 script/test --list                 # each check and its command
 ```
 
@@ -26,7 +26,8 @@ script/test --list                 # each check and its command
 | tsc                                      | `tsconfig.json`, strict, against `types/`                                                                                                                                            |
 | shellcheck, actionlint, zizmor, hadolint | scripts, workflows (and their security), Dockerfile                                                                                                                                  |
 | tests                                    | page tests, `cargo test`, browser test                                                                                                                                               |
-| cargo-deny                               | `deny.toml`: advisories, licences, sources (`cargo install cargo-deny`)                                                                                                              |
+| cargo-deny                               | `deny.toml`: advisories, licences, sources                                                                                                                                           |
+| image-scan                               | builds the image (Docker) and fails on a HIGH or CRITICAL vulnerability with a fix, in its Debian packages or the binary's crates (trivy)                                            |
 
 A missing program skips its check locally and fails it in CI. Warnings fail CI.
 
@@ -36,8 +37,8 @@ writes the lockfile again; `mise run lock-check` (and CI) fails when the two dif
 rustup's, from `rust-toolchain.toml`.
 
 CI (`.github/workflows/ci.yml`) runs `script/test` on every push to `main`, every pull request,
-and weekly for advisories. It checks out `Arie/stvtf` beside this repository for the `../stvtf`
-dependency. stvtf is public, so that checkout needs no key.
+and weekly for advisories and fixes in the image's packages. It checks out `Arie/stvtf` beside
+this repository for the `../stvtf` dependency. stvtf is public, so that checkout needs no key.
 
 CI builds against one stvtf commit, `STVTF_REV` in `ci.yml`, not stvtf's latest: `Cargo.lock`
 here lists stvtf's dependencies, so a newer stvtf with other dependencies would fail every build.
@@ -52,7 +53,7 @@ Once per clone:
 
 - `mise run setup` installs the git hooks ([hk](https://hk.jdx.dev), `hk.pkl`) in `.git/hooks`.
   Before each commit they run the quick checks (`mise run check`: `script/test` in parallel,
-  without `cargo test`, the browser test and cargo-deny), repair trailing whitespace and a missing
+  without `cargo test`, the browser test, cargo-deny and the image scan), repair trailing whitespace and a missing
   last newline in what is staged, and stop a commit with merge conflict markers, a file over
   500 KB or a secret (betterleaks, `.betterleaks.toml`). `hk check --all` runs them over every
   file, `hk fix --all` with `script/test --fix`.

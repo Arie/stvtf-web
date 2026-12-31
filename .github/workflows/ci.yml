@@ -184,3 +184,29 @@ jobs:
         with:
           tools: cargo-deny
       - run: script/test -v -t cargo-deny
+
+  # The image as a deploy builds it, scanned for known vulnerabilities in its Debian packages
+  # and the binary's crates. Nothing is pushed. The weekly run is the one that tells of a fix
+  # that came out since the last push: a failure there means the image wants building again,
+  # after Dependabot has moved the base images' digests if the fix is in those.
+  image:
+    name: image build and scan
+    runs-on: ubuntu-latest
+    env:
+      # Pull the base images and build without a cache.
+      IMAGE_FRESH: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: stvtf-web
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Arie/stvtf
+          ref: ${{ env.STVTF_REV }}
+          path: stvtf
+          persist-credentials: false
+      - uses: ./stvtf-web/.github/actions/setup-mise
+        with:
+          tools: trivy
+      - run: script/test -v -t image-scan
