@@ -1,7 +1,7 @@
 //! Who is asking: the visitor's address behind our proxy and Cloudflare, and who a start counts
 //! against.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use super::token;
 use crate::matches::sessions;
@@ -17,27 +17,27 @@ pub(super) fn on_our_network(ip: IpAddr) -> bool {
 }
 
 /// Who is asking. With no proxy in front (`proxied`), whoever connected: at a LAN every visitor
-/// has a private address, and none is to be believed about another. Behind one, walking
-/// `X-Forwarded-For` back from whoever connected, the first address that is neither ours nor
-/// Cloudflare's, as serveme does. Each hop wrote the one before it, so only a trusted hop's word
-/// is taken.
+/// has a private address, and none is to be believed about another. Behind one, what our proxy
+/// wrote last in `X-Forwarded-For` (who connected to it), or if that is Cloudflare, what
+/// Cloudflare wrote before it. No further back: a Cloudflare Worker has a Cloudflare address and
+/// writes what it likes before its own. Whoever did not come through our proxy is who connected.
 pub(super) fn client_of(proxied: bool, forwarded: &[IpAddr], peer: IpAddr) -> IpAddr {
     if !proxied {
         return client_key(peer);
     }
+    let mut hops = forwarded.iter().rev().copied();
     let mut client = peer;
-    for &hop in forwarded.iter().rev() {
-        if !trusted(client) {
-            break;
+    if on_our_network(client) {
+        client = hops.next().unwrap_or(client);
+        if is_cloudflare(client) {
+            client = hops.next().unwrap_or(client);
         }
-        client = hop;
+    }
+    // Only who connected is this machine, never who a header names: no limits are lifted for it.
+    if client.to_canonical().is_loopback() {
+        return IpAddr::V4(Ipv4Addr::UNSPECIFIED);
     }
     client_key(client)
-}
-
-/// Our proxy, or Cloudflare's edge in front of it.
-pub(super) fn trusted(ip: IpAddr) -> bool {
-    on_our_network(ip) || is_cloudflare(ip)
 }
 
 /// Cloudflare's addresses, from <https://www.cloudflare.com/ips/> (2026-11; serveme has the same).
@@ -91,7 +91,7 @@ pub(super) fn client_key(ip: IpAddr) -> IpAddr {
 
 /// Who a start counts against, for the limits per person: a Steam id (`steam`, else the
 /// signed-in user's), else the client (see [`client_of`]); nobody for a streamer or more, or on
-/// this machine.
+/// this machine (never behind a proxy, see [`client_of`]).
 pub(super) fn counted(user: Option<&token::User>, steam: Option<&str>, client: IpAddr) -> Option<String> {
     if user.is_some_and(|u| u.streamer) || client.to_canonical().is_loopback() {
         return None;

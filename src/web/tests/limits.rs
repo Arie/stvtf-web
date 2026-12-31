@@ -70,3 +70,16 @@ fn this_machine_has_no_limit() {
     let watch = || request_to(&app, b"POST /watch HTTP/1.1\r\nContent-Length: 0\r\n\r\n").1;
     assert!((0..20).all(|_| !watch().starts_with("HTTP/1.1 429")));
 }
+
+#[test]
+fn behind_a_proxy_nobody_is_this_machine_and_a_bad_header_hides_nobody() {
+    let (app, _dir) = limited_app(1);
+    assert_eq!(taken(&app, "/watch", "127.0.0.1", 20), 10, "a forged loopback");
+    let (app, _dir) = limited_app(1);
+    assert_eq!(taken(&app, "/watch", "203.0.113.9", 20), 10);
+    // What a client wrote before the proxy's entry changes nothing, an address or not.
+    for before in ["x", "127.0.0.1", "198.51.100.7"] {
+        assert_eq!(post_from(&app, "/watch", &format!("{before}, 203.0.113.9")), "HTTP/1.1 429 Too Many Requests", "{before}");
+    }
+    assert_ne!(post_from(&app, "/watch", "x, 203.0.113.10"), "HTTP/1.1 429 Too Many Requests");
+}

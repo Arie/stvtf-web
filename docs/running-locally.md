@@ -158,7 +158,8 @@ Teams' voice from a Mumble server at the LAN can be put on their match. Discord 
 - Each room that TF2 clients are in uses one port of `--relay-ports`.
 - 512 pages can be open at once, 32 from one address.
 - One person (at a LAN: one address) can have 4 matches and 2 rooms going. Whoever entered the
-  organiser's key, and the machine the site runs on, have no such limit.
+  organiser's key, and the machine the site runs on (not with `--behind-proxy`), have no such
+  limit.
 - The site watches 20 matches at once; `--max-matches` changes that.
 - How often one address may open matches, rooms and playbacks, upload, and change a room is
   limited, enough for 16 people behind it. A NAT or proxy in front makes everyone one address:

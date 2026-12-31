@@ -1,7 +1,7 @@
 //! Rate limits per client address (see [`super::client::client_of`]) on what costs the server:
 //! opening matches (each connects to a server), uploads, and posts to rooms. They are generous: at
 //! a LAN many people share one address, as many as `--people-per-address` says. This machine has
-//! no limit.
+//! no limit, unless a proxy is in front.
 
 use std::net::IpAddr;
 use std::num::NonZeroU32;

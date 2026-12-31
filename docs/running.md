@@ -54,8 +54,10 @@ times `--people-per-address` (16; `0` turns the limits off). Over it, the answer
 down`. This machine has no limit.
 
 The address is whoever connected. Behind a proxy that is the proxy, so pass `--behind-proxy`
-(or set `STVTF_BEHIND_PROXY=1`): the address is then taken from the proxy's `X-Forwarded-For`.
-Only do so when nobody can reach the server except through the proxy.
+(or set `STVTF_BEHIND_PROXY=1`): the address is then the last in `X-Forwarded-For`, which the
+proxy wrote, or the one before it when that last one is Cloudflare's. Nothing a client wrote
+before those is read. Only do so when nobody can reach the server except through the proxy.
+Behind a proxy no address counts as this machine.
 
 ## Organiser key
 
