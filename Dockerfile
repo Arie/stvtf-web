@@ -2,6 +2,9 @@
 #   docker build -f stvtf-web/Dockerfile .
 # Base images are pinned by digest; Dependabot moves the digests (.github/dependabot.yml).
 FROM rust:1-trixie@sha256:6b610a3d7898d4531aee71ec90b7ac072f128c323e5719af8ff8a97fd1fbe663 AS build
+# cargo-auditable puts the list of crates in the binary, where the image scan (trivy) reads it.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    cargo install cargo-auditable --locked --version 0.7.8
 WORKDIR /src
 COPY stvtf ./stvtf
 COPY stvtf-web ./stvtf-web
@@ -10,7 +13,7 @@ WORKDIR /src/stvtf-web
 # the binary is copied out because the cache is not part of the image.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/stvtf-web/target \
-    cargo build --release --locked && cp target/release/stvtf-web /usr/local/bin/
+    cargo auditable build --release --locked && cp target/release/stvtf-web /usr/local/bin/
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 # An id no host account has: files in the volumes are nobody's on the host.
