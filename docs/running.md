@@ -50,8 +50,9 @@ or is refused. Streamers, admins and this machine have no limit.
 
 How often an address may open matches, rooms and playbacks or download a demo with its comms
 (20 a minute, 10 at once), upload
-(60 a minute, 30 at once) and post to a room (20 a second, 100 at once) is limited too, each
-times `--people-per-address` (16; `0` turns the limits off). Over it, the answer is `429 Slow
+(60 a minute, 30 at once), post to a room (20 a second, 100 at once) and ask the leagues for a
+room's names (4 a minute) is limited too, each times `--people-per-address` (16; `0` turns the
+limits off). Over it, the answer is `429 Slow
 down`. This machine has no limit.
 
 The address is whoever connected. Behind a proxy that is the proxy, so pass `--behind-proxy`

@@ -76,7 +76,7 @@ fn of_room(router: Routes, app: &Shared) -> Routes {
         .route("/r/{id}/circle", post(rooms::circle))
         .route("/r/{id}/light", post(rooms::light))
         .route("/r/{id}/note", post(rooms::note))
-        .route("/r/{id}/leagues", post(rooms::leagues))
+        .route("/r/{id}/leagues", post(rooms::leagues).layer(limit!(app, Leagues)))
         .route("/r/{id}/names", post(rooms::names))
         .route("/r/{id}/score", post(rooms::score))
         .route("/r/{id}/control", post(rooms::control))

@@ -54,6 +54,8 @@ fn uploads_and_room_posts_have_shares_of_their_own() {
     // 20 a second come back: a slow machine takes some more.
     assert!((100..1000).contains(&taken(&app, "/r/abc/view", "203.0.113.9", 1000)));
     assert!(taken(&app, "/r/abc/camera", "203.0.113.9", 1000) < 1000);
+    // Asking the leagues has a small share of its own.
+    assert_eq!(taken(&app, "/r/abc/leagues", "203.0.113.10", 20), 4);
     // The voice bot's posts are not a room's.
     assert_ne!(post_from(&app, "/r/abc/voice", "203.0.113.9"), "HTTP/1.1 429 Too Many Requests");
 }
