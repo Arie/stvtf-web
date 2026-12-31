@@ -16,7 +16,7 @@ use stvtf::output::{Team, Voice};
 use crate::matches::hub::{Hub, NamedPlayer, SharedHub, VoiceClock, publish};
 use crate::matches::live_demos::{By, Spoken};
 use crate::sync::lock;
-use crate::voice::hold::{Held, Said, Took, VoiceHold};
+use crate::voice::hold::{Delay, Held, Said, Took, VoiceHold};
 use crate::voice::ids::account_of;
 
 /// How far behind its game a source's stream is unless it says: most leagues' `tv_delay`.
@@ -288,6 +288,7 @@ impl VoiceFeed {
         late: f64,
         now: Instant,
     ) -> Took {
+        let told = delay.unwrap_or(DEFAULT_DELAY).clamp(0.0, MAX_DELAY);
         let delay = delay_left(delay, late);
         let key = who.key();
         {
@@ -302,6 +303,9 @@ impl VoiceFeed {
         self.guess(hub);
         if delay < NO_DELAY {
             let Some(tick) = lock(hub).voice_clock().tick else { return Took::NoStream };
+            if let Some(hold) = &mut lock(&self.0).hold {
+                hold.on_delay(&key, told);
+            }
             let line = self.line(hub, Said { who: key, frames }, tick, false);
             publish(hub, &line);
             return Took::Live;
@@ -313,7 +317,7 @@ impl VoiceFeed {
         let delay = delay.clamp(0.0, MAX_DELAY);
         // Counted as said when it was said: a post that waited still continues its speaker's utterance.
         let said = Duration::try_from_secs_f64(late).ok().and_then(|late| now.checked_sub(late)).unwrap_or(now);
-        st.hold.get_or_insert_with(|| VoiceHold::new(interval)).take_in(Said { who: key, frames }, delay, said)
+        st.hold.get_or_insert_with(|| VoiceHold::new(interval)).take_in(Said { who: key, frames }, Delay { told, left: delay }, said)
     }
 
     /// Those in the channel are these now (the bot says so, before anyone speaks): each by who

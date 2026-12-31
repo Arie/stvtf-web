@@ -102,9 +102,26 @@ impl Held {
     }
 }
 
+/// How far behind its game a source says the stream is, in seconds of game, and what is left of
+/// that for something said a while ago.
+#[derive(Clone, Copy)]
+pub(crate) struct Delay {
+    pub(crate) told: f64,
+    pub(crate) left: f64,
+}
+
+impl From<f64> for Delay {
+    /// For what was said just now.
+    fn from(told: f64) -> Self {
+        Delay { told, left: told }
+    }
+}
+
 #[derive(Default)]
 struct Speaker {
     frames: VecDeque<Frame>,
+    /// The delay their source last told.
+    delay: Option<f64>,
     /// When what they last said was said.
     heard: Option<Instant>,
     /// When their speech so far ends: when it was said plus its frames.
@@ -221,9 +238,23 @@ impl VoiceHold {
         self.speakers.values().map(|s| s.frames.len()).sum()
     }
 
-    /// Takes what a speaker said at `now`, to come out when the stream is `delay` seconds of game
-    /// further on: how far behind its game their source says the stream is.
-    pub(crate) fn take_in(&mut self, said: Said, delay: f64, now: Instant) -> Took {
+    /// `who`'s source tells a delay of `told`. A shorter one than before drops what they said that
+    /// is held for longer: it would keep what they say now waiting, and play over it later.
+    pub(crate) fn on_delay(&mut self, who: &str, told: f64) {
+        let Some(tick) = self.tick else { return };
+        let due = tick + self.ticks(told);
+        let Some(s) = self.speakers.get_mut(who) else { return };
+        if s.delay.replace(told).is_some_and(|before| told < before) {
+            s.frames.retain(|f| f.due <= due);
+            // What they say next waits for its own tick.
+            s.ends = None;
+        }
+    }
+
+    /// Takes what a speaker said at `now`, to come out when the stream is what is left of `delay`
+    /// further on.
+    pub(crate) fn take_in(&mut self, said: Said, delay: impl Into<Delay>, now: Instant) -> Took {
+        let delay = delay.into();
         let Some(tick) = self.tick else { return Took::NoStream };
         if self.paused.is_some() {
             self.set_apart(said);
@@ -232,11 +263,13 @@ impl VoiceHold {
         if !self.speakers.contains_key(&said.who) && self.speakers.len() >= MAX_SPEAKERS {
             return Took::Full;
         }
-        let due = tick + self.ticks(delay);
+        self.on_delay(&said.who, delay.told);
+        let due = tick + self.ticks(delay.left);
         let first = self.count + 1;
         self.count += said.frames.len() as u64;
         let s = self.speakers.entry(said.who).or_default();
         let mut starts = s.ends.is_none_or(|e| now.saturating_duration_since(e) > GAP);
+        s.delay = Some(delay.told);
         s.heard = Some(now);
         let ends = now + FRAME * said.frames.len() as u32;
         s.ends = Some(s.ends.map_or(ends, |e| e.max(ends)));
@@ -513,6 +546,22 @@ mod tests {
         assert_eq!(h.take_in(said("team", 0..1), 90.0, t0), Took::Held { due: 7000 });
         assert_eq!(h.take_in(said("other", 0..1), 30.0, t0), Took::Held { due: 3000 });
         assert_eq!(h.due(Some(3000), t0 + 30 * SEC), [said("other", 0..1)]);
+    }
+
+    #[test]
+    fn a_shorter_delay_does_not_wait_for_what_was_said_with_a_longer_one() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut h = VoiceHold::new(0.015);
+        h.due(Some(1000), t0);
+        assert_eq!(h.take_in(said("a", 0..5), 90.0, t0), Took::Held { due: 7000 });
+        // Set to 1.5 s while they talk on.
+        assert_eq!(h.take_in(said("a", 5..10), 1.5, at(100)), Took::Held { due: 1100 });
+        assert_eq!(count(&h.due(Some(1099), at(1500))), 0, "not before its time");
+        let mut out = h.due(Some(1100), at(1600));
+        out.extend(h.due(Some(1110), at(1700)));
+        assert_eq!(out.into_iter().flat_map(|s| s.frames).collect::<Vec<_>>(), said("a", 5..10).frames);
+        assert_eq!(h.held(), 0, "what was said with the longer delay is not played over it later");
     }
 
     /// What `h` holds, as another process would read it.

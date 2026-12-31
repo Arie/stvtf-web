@@ -326,6 +326,40 @@ fn each_post_says_its_own_delay_else_it_is_the_usual() {
 }
 
 #[test]
+fn a_delay_set_shorter_is_heard_at_once_and_a_slow_post_is_no_shorter_delay() {
+    let (hub, feed, start) = (SharedHub::default(), VoiceFeed::default(), Instant::now());
+    let who: Speaker = STEAMID.into();
+    let mut page = subscribe_to(&hub, false, true);
+    // The stream at `tick`, and again a moment later; the frames heard by then. It never stands still.
+    let mut clock = start;
+    let mut heard = |tick: u32| {
+        for (tick, ms) in [(tick, 500), (tick + 2, 30)] {
+            clock += Duration::from_millis(ms);
+            at(&hub, tick);
+            feed.step(&hub, clock);
+        }
+        let frames = voices(page.try_iter()).iter().map(|v| v["frames"].as_array().map_or(0, Vec::len)).sum::<usize>();
+        (frames, clock)
+    };
+    let (_, now) = heard(1000);
+    let Took::Held { due: usual } = feed.take_in(&hub, &who, frames(1), Some(90.0), now) else { panic!("not held") };
+    // A post that was three seconds on its way: the same delay, nothing dropped.
+    assert!(matches!(feed.take_in_late(&hub, &who, frames(1), Some(90.0), 3.0, now), Took::Held { due } if due < usual));
+    let (both, now) = heard(usual);
+    assert_eq!(both, 2);
+    // Said with the usual delay, then with 1 s.
+    feed.take_in(&hub, &who, frames(1), Some(90.0), now);
+    let Took::Held { due } = feed.take_in(&hub, &who, frames(1), Some(1.0), now) else { panic!("not held") };
+    let (short, now) = heard(due);
+    assert_eq!(short, 1, "heard after its second");
+    // And with none.
+    feed.take_in(&hub, &who, frames(1), Some(90.0), now);
+    assert_eq!(feed.take_in(&hub, &who, frames(1), Some(0.0), now), Took::Live);
+    assert_eq!(heard(due + 10).0, 1);
+    assert_eq!(heard(due + 10_000).0, 0, "what was held for later does not play over it");
+}
+
+#[test]
 fn voice_with_no_delay_is_live_commentary_straight_out_paused_or_not() {
     let (hub, feed, now) = (SharedHub::default(), VoiceFeed::default(), Instant::now());
     at(&hub, 1000);
