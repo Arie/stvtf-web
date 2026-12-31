@@ -90,9 +90,9 @@ impl WantLine {
     /// As it is `ago` later: its moment and its camera's path that much older.
     pub(super) fn aged(mut self, ago: Duration) -> WantLine {
         let ms = ago.as_millis() as u64;
-        self.age_ms += ms;
+        self.age_ms = self.age_ms.saturating_add(ms);
         if let Some(path) = &mut self.path {
-            path.age_ms += ms;
+            path.age_ms = path.age_ms.saturating_add(ms);
         }
         self
     }
