@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs CI's quick checks before each commit, in parallel: all but cargo test and the browser test
-# (they build and want the maps in testdata/maps), cargo deny (it fetches the advisory database)
-# and the image scan (it builds the image).
+# (they build and want the maps in testdata/maps), cargo deny and npm audit (they fetch the
+# advisories) and the image scan (it builds the image).
 # Enable once per clone with: ln -s ../../.githooks/pre-commit .git/hooks/pre-commit
-exec "$(git rev-parse --show-toplevel)/script/test" --parallel --skip cargo-test,browser,cargo-deny,image-scan
+exec "$(git rev-parse --show-toplevel)/script/test" --parallel --skip cargo-test,browser,cargo-deny,npm-audit,image-scan

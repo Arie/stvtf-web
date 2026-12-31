@@ -48,6 +48,8 @@ const TASKS = {
   },
   // Fetches the advisory database.
   "cargo-deny": { section: "audit", cmd: "cargo deny --locked check" },
+  // The page's dev tools: nothing of npm's is served. Fetches the advisories.
+  "npm-audit": { section: "audit", cmd: "npm audit" },
   // Builds the image as a deploy does (the context is the directory holding stvtf and stvtf-web)
   // and fails on a HIGH or CRITICAL vulnerability that has a fix: in a Debian package of the base
   // image or a crate in the binary. IMAGE_FRESH=1 pulls the base images and builds without the

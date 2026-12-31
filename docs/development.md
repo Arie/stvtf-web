@@ -27,6 +27,7 @@ script/test --list                 # each check and its command
 | shellcheck, actionlint, zizmor, hadolint | scripts, workflows (and their security), Dockerfile                                                                                                                                  |
 | tests                                    | page tests, `cargo test`, browser test                                                                                                                                               |
 | cargo-deny                               | `deny.toml`: advisories, licences, sources                                                                                                                                           |
+| npm audit                                | advisories for the page's dev tools                                                                                                                                                  |
 | image-scan                               | builds the image (Docker) and fails on a HIGH or CRITICAL vulnerability with a fix, in its Debian packages or the binary's crates (trivy)                                            |
 
 A missing program skips its check locally and fails it in CI. Warnings fail CI.
@@ -53,10 +54,10 @@ Once per clone:
 
 - `mise run setup` installs the git hooks ([hk](https://hk.jdx.dev), `hk.pkl`) in `.git/hooks`.
   Before each commit they run the quick checks (`mise run check`: `script/test` in parallel,
-  without `cargo test`, the browser test, cargo-deny and the image scan), repair trailing whitespace and a missing
-  last newline in what is staged, and stop a commit with merge conflict markers, a file over
-  500 KB or a secret (betterleaks, `.betterleaks.toml`). `hk check --all` runs them over every
-  file, `hk fix --all` with `script/test --fix`.
+  without `cargo test`, the browser test, cargo-deny, npm audit and the image scan), repair
+  trailing whitespace and a missing last newline in what is staged, and stop a commit with merge
+  conflict markers, a file over 500 KB or a secret (betterleaks, `.betterleaks.toml`).
+  `hk check --all` runs them over every file, `hk fix --all` with `script/test --fix`.
 - `git config blame.ignoreRevsFile .git-blame-ignore-revs` keeps formatting commits out of blame.
 
 ## Conventions
