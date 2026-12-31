@@ -1,7 +1,7 @@
 //! Rate limits per client address (see [`super::client::client_of`]) on what costs the server:
-//! opening matches (each connects to a server), uploads, and posts to rooms. They are generous: at
-//! a LAN many people share one address, as many as `--people-per-address` says. This machine has
-//! no limit.
+//! opening matches (each connects to a server) and downloading their demos, uploads, and posts to
+//! rooms. They are generous: at a LAN many people share one address, as many as
+//! `--people-per-address` says. This machine has no limit.
 
 use std::net::IpAddr;
 use std::num::NonZeroU32;
@@ -19,7 +19,7 @@ use super::Shared;
 /// What is limited, each on its own.
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
-    /// Starting or opening a match, a room, or a playback.
+    /// Starting or opening a match, a room, or a playback, and downloading a demo with its comms.
     Open,
     /// An upload's start, parts and end.
     Upload,

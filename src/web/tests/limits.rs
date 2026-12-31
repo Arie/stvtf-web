@@ -33,6 +33,9 @@ fn an_address_over_its_share_is_answered_429_and_others_are_not() {
     assert!(refused.starts_with("HTTP/1.1 429") && refused.contains("Retry-After: ") && refused.ends_with("Slow down"), "{refused}");
     // Its body is not read: the client is told the connection closes, so it does not reuse it.
     assert!(refused.to_ascii_lowercase().contains("connection: close"), "{refused}");
+    // A demo with its comms is built for a download: that counts as opening.
+    let demo = request_to(&app, b"GET /w/demo/demos/x.dem HTTP/1.1\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n").1;
+    assert!(demo.starts_with("HTTP/1.1 429"), "{demo}");
     // Each kind on its own, and only on what costs: a page is not held back.
     assert_ne!(post_from(&app, "/upload", "203.0.113.9"), "HTTP/1.1 429 Too Many Requests");
     let page = request_to(&app, b"GET /w/demo/room HTTP/1.1\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n").1;

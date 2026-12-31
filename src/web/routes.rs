@@ -54,7 +54,7 @@ fn of_match(router: Routes, app: &Shared, at: &str, [next, after]: [&str; 2]) ->
         .route(&format!("{at}/overlay"), get(matches::show))
         .route(&format!("{at}/overlay/{after}"), get(matches::show))
         .route(&format!("{at}/demos"), get(matches::demos))
-        .route(&format!("{at}/demos/{after}"), get(matches::demo))
+        .route(&format!("{at}/demos/{after}"), get(matches::demo).layer(limit!(app, Open)))
         .route(&format!("{at}/watch/{after}"), get(matches::watch).layer(limit!(app, Open)))
         .route(&format!("{at}/room"), post(matches::room_opened).layer(limit!(app, Open)).get(matches::room))
         .route(&format!("{at}/timeline"), get(matches::timeline))

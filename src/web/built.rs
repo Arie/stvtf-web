@@ -5,6 +5,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
+
 use crate::sync::lock;
 
 /// How long a demo built stays at hand for the next to ask for it.
@@ -12,10 +14,11 @@ const BUILT_FOR: Duration = Duration::from_secs(60);
 /// The most demos built or being built at a time.
 const MAX_BUILT: usize = 4;
 
-/// A demo with its comms written in: what to call it, and the demo.
+/// A demo with its comms written in: what to call it, and the demo, which every download of it
+/// shares.
 pub(super) struct CommsDemo {
     pub(super) name: String,
-    pub(super) bytes: Vec<u8>,
+    pub(super) bytes: Bytes,
 }
 
 /// Why there is no demo: none could be built, or as many are being built as may be.
@@ -114,7 +117,7 @@ mod tests {
     }
 
     /// Builds an empty demo.
-    const DEMO: fn() -> Option<CommsDemo> = || Some(CommsDemo { name: String::new(), bytes: Vec::new() });
+    const DEMO: fn() -> Option<CommsDemo> = || Some(CommsDemo { name: String::new(), bytes: Bytes::new() });
 
     #[test]
     fn one_being_built_holds_up_no_other_and_is_the_same_for_all_who_ask() {
