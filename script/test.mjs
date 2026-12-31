@@ -37,6 +37,8 @@ const TASKS = {
   zizmor: { section: "checks", cmd: "zizmor --offline --quiet .github/workflows" },
   hadolint: { section: "checks", cmd: "hadolint Dockerfile" },
   sizes: { section: "checks", cmd: "node script/sizes.mjs", fix: "node script/sizes.mjs --lower" },
+  // Dependencies in Cargo.toml that no code uses.
+  "cargo-machete": { section: "checks", cmd: "cargo machete" },
   "page-tests": { section: "tests", cmd: "npm test --silent", needs: [NPM] },
   // Without the maps in testdata/maps (see .github/workflows/ci.yml) the BSP tests skip them.
   "cargo-test": { section: "tests", cmd: "cargo test --locked --quiet" },

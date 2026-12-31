@@ -166,7 +166,7 @@ jobs:
       - run: script/test -v -t browser
 
   deny:
-    name: cargo-deny and npm audit
+    name: cargo-deny, cargo-machete and npm audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -182,8 +182,8 @@ jobs:
       - run: rustup toolchain install
       - uses: ./stvtf-web/.github/actions/setup-mise
         with:
-          tools: cargo-deny node
-      - run: script/test -v -t cargo-deny,npm-audit
+          tools: cargo-deny aqua:bnjbvr/cargo-machete node
+      - run: script/test -v -t cargo-deny,cargo-machete,npm-audit
 
   # The image as a deploy builds it, scanned for known vulnerabilities in its Debian packages
   # and the binary's crates. Nothing is pushed. The weekly run is the one that tells of a fix
