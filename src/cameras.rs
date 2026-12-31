@@ -6,7 +6,7 @@
 //! made on that map copies them to its own name.
 //!
 //! One stv.tf (the home, as in `voice::who`) holds the cameras for all regions. The others pass
-//! each change on to it and ask it what changed, with the voice bot's key:
+//! each change on to it and ask it what changed, with the regions' key:
 //!
 //! - `GET /cameras?since=<version>`: all of them, unless they are still at that version.
 //! - `POST /cameras/<map>`: a change, as a streamer's page posts it.
@@ -332,7 +332,7 @@ impl Kept {
 }
 
 impl Cameras {
-    /// The cameras kept in `dir`. With a `home` (its address and the bot's key), they follow the
+    /// The cameras kept in `dir`. With a `home` (its address and the regions' key), they follow the
     /// cameras kept there.
     pub(crate) fn new(dir: Option<&Path>, home: Option<(&str, &str)>) -> Self {
         Self::asking(dir, home.map(|(url, key)| over_http(url, key)))

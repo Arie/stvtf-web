@@ -128,8 +128,9 @@ pub(crate) struct MatchComms {
 /// What the server's voice comms are set up with.
 #[derive(Default)]
 pub(crate) struct VoiceSetup {
-    /// The key the voice bot posts with (`STVTF_VOICE_KEY`); without it no voice is taken in.
-    pub(crate) key: Option<String>,
+    /// The keys the voice bot and the other regions come with; without the bot's no voice is
+    /// taken in.
+    pub(crate) keys: super::keys::VoiceKeys,
     /// Discord users and the Steam accounts linked to them, for voice from Discord.
     pub(crate) links: super::links::Links,
     /// Where the voice bot is added to a Discord server (`STVTF_VOICE_BOT`), for the invite.

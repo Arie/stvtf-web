@@ -1,6 +1,6 @@
 //! A document one stv.tf (the home) holds for all regions, and the others keep a copy of: kept
-//! in a file of the store, and kept up by asking the home every [`ASK_EVERY`] with the voice
-//! bot's key. The cameras (`cameras`) and who is who (`voice::who`) are.
+//! in a file of the store, and kept up by asking the home every [`ASK_EVERY`] with the regions'
+//! key. The cameras (`cameras`) and who is who (`voice::who`) are.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -45,7 +45,7 @@ impl<T: Default + Serialize> Replicated<T> {
     }
 }
 
-/// The home: the stv.tf at `url`, asked with the bot's key.
+/// The home: the stv.tf at `url`, asked with the regions' key.
 pub(crate) struct Home {
     url: String,
     bearer: String,

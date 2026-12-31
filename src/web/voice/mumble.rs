@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
-use super::incoming::{has_say, is_key};
+use super::incoming::{has_say, not_the_bot};
 use crate::app::App;
 use crate::matches::sessions::{Session, Sessions};
 use crate::sync::lock;
@@ -46,7 +46,7 @@ pub(in crate::web) struct Ask {
 
 /// `POST /w/<id>/voice-mumble`.
 pub(in crate::web) fn post_mumble(app: &App, m: Option<&Session>, ask: Ask, who: &Who) -> Response {
-    let Some(m) = m.filter(|m| m.is_live() && app.voice.key.is_some()) else {
+    let Some(m) = m.filter(|m| m.is_live() && app.voice.keys.on()) else {
         return (StatusCode::NOT_FOUND, "No voice here").into_response();
     };
     if !has_say(app, m, who) {
@@ -126,9 +126,8 @@ fn want(app: &App, m: &Session, ask: Ask) -> Result<(), &'static str> {
 /// post its voice, and the `version` of that. Asked with `?since=<version>` it waits (a while)
 /// until something changed since.
 pub(in crate::web) fn get_mumble_jobs(app: &App, sessions: &Sessions, bearer: Option<&str>, since: Option<u64>) -> Response {
-    let Some(key) = &app.voice.key else { return StatusCode::NOT_FOUND.into_response() };
-    if !is_key(key, bearer) {
-        return StatusCode::UNAUTHORIZED.into_response();
+    if let Some(no) = not_the_bot(app, bearer) {
+        return no;
     }
     let version = app.voice.mumble_changes.wait(since);
     let jobs: Vec<serde_json::Value> = sessions

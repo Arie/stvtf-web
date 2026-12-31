@@ -58,9 +58,11 @@ On the machine you deploy from:
   image is built from both;
 - Docker, and Kamal (`gem install kamal`, needs Ruby);
 - the key `~/.ssh/id_kamal`;
-- in `~/.config/stvtf/`: `ghcr.token` and `token.key`, and if used `voice.key`,
-  `discord-client.id`, `discord-client.secret` and `sentry.dsn` (`.kamal/secrets-common` says
-  what each is).
+- in `~/.config/stvtf/`: `ghcr.token` and `token.key`, and if used `peer.key`,
+  `bot-<region>.key`, `discord-client.id`, `discord-client.secret` and `sentry.dsn`
+  (`.kamal/secrets-common` says what each is);
+- `.kamal/secrets.<region>` (copy another region's): it names the region's `bot-<region>.key`.
+  The voice bot needs the same key for the new host (its `STVTF_HOSTS` and `.kamal/secrets`).
 
 On the host:
 
@@ -87,8 +89,8 @@ root, and the app cannot write to it.
 ## Voice from Discord
 
 Every region takes voice from the voice bot (its own repository, `stvtf-voice-bot`, with a Kamal
-config of its own) with `STVTF_VOICE_KEY`, from `~/.config/stvtf/voice.key`
-(`openssl rand -hex 32`); without the file a region takes none. Europe is where people link
+config of its own) with a key of its own, `STVTF_BOT_KEY`, from `~/.config/stvtf/bot-<region>.key`
+(`openssl rand -hex 32`); without a key a region takes none ([keys](#keys)). Europe is where people link
 Steam (`/voice/link`), for all regions: its Discord application's client id and secret come from
 `~/.config/stvtf/discord-client.id` and `discord-client.secret`, and the application's OAuth2
 redirect is `https://stv.tf/voice/linked`. The links are kept in `/data/sessions/voice-links.json`.
@@ -102,7 +104,8 @@ set `STVTF_MUMBLE_ANYWHERE=1` for both.
 Who is who in a channel (a Discord user or a Mumble certificate, and the SteamID someone put
 them on) is kept on Europe too, in `/data/sessions/voice-who.json`: the other regions name it
 with `STVTF_VOICE_HOME` (in their `config/deploy.<region>.yml`), tell it what is said on their
-pages and ask it every half minute what changed, with the bot's key.
+pages and ask it every half minute what changed, with the regions' key (`STVTF_PEER_KEY`, from
+`~/.config/stvtf/peer.key`).
 
 The cameras casters place on maps ([rooms](rooms.md#cameras)) are kept there the same way, in
 `/data/sessions/cameras.json`.
@@ -120,6 +123,54 @@ Voice held for a match's delay goes over a deploy: the old container saves what 
 one plays it at its tick. After a crash what came in since the last save is gone, as is what was
 due in the 7 s after it; the rest plays, late by no more than 30 s. A version that does not know
 these files leaves them be.
+
+### Keys
+
+Two keys, so that one taken from a region's host opens little:
+
+| variable | file in `~/.config/stvtf/` | who has it | what it opens |
+| --- | --- | --- | --- |
+| `STVTF_BOT_KEY` | `bot-eu.key`, `bot-na.key`, `bot-au.key`, `bot-sea.key` (`.kamal/secrets.<region>`) | that region, and the voice bot (its `STVTF_BOT_KEYS`) | on that region only: posting voice and a channel's status, the Mumble channels wanted (`GET /voice/mumble`), who a Discord user is (`GET /voice/who`, asked of Europe) |
+| `STVTF_PEER_KEY` | `peer.key` | every region, not the bot | on Europe: who is who (`/voice/known`) and the cameras (`GET /cameras`, `POST /cameras/<map>`) |
+| `STVTF_VOICE_KEY` | `voice.key` | every region and the bot | both of the above, everywhere: the one key of before, to be retired |
+
+A region accepts each key that is set, for its own routes only: the bot's key gets `401` on the
+regions' routes and the other way round. `STVTF_VOICE_KEY` is accepted on both while it is set.
+A region asks Europe with `STVTF_PEER_KEY`, or without one with `STVTF_VOICE_KEY`. Routes whose
+keys are all unset answer `404`.
+
+Going from the one key to these, with nothing interrupted. Each step leaves every pair talking:
+the old key is accepted until the last step.
+
+1. Make the keys, once, on the machine you deploy from:
+
+   ```
+   cd ~/.config/stvtf
+   for r in eu na au sea; do (umask 077; openssl rand -hex 32 > bot-$r.key); done
+   (umask 077; openssl rand -hex 32 > peer.key)
+   ```
+
+   `voice.key` stays for now.
+2. `bin/build`, then `bin/deploy eu`, alone and first: Europe is the one the others ask, and must
+   know `peer.key` before one of them asks with it. It still takes `voice.key` from the regions
+   and the bot.
+3. `bin/deploy na au sea`. Each now asks Europe with `peer.key`, and takes the bot's voice with
+   its own key or `voice.key`. (A region deployed before Europe is refused there, `401` in its
+   log every half minute, until Europe is deployed; what was said on its pages meanwhile is told
+   then.)
+4. The voice bot: `bin/build && bin/deploy` in `stvtf-voice-bot`. It now sends each region its
+   own key.
+5. Check that the new keys work: the bot's log has no `key refused`, and the logs of na, au and
+   sea no `not kept up` (`kamal app logs -d na | grep 'not kept up'`).
+6. Retire the old key: `mv ~/.config/stvtf/voice.key ~/.config/stvtf/voice.key.retired`, then
+   `bin/deploy` here (all regions, any order) and `bin/deploy` in `stvtf-voice-bot`. From then on
+   `STVTF_VOICE_KEY` is empty everywhere and neither key does the other's work. Delete the file
+   once no rollback to an image from before step 2 is wanted: such an image knows only
+   `STVTF_VOICE_KEY`.
+
+To change one region's bot key later: write the new `bot-<region>.key`, deploy the bot and that
+region one right after the other (voice to that region is refused in between; the bot posts it
+again for as long as the match's delay).
 
 ## Logs
 

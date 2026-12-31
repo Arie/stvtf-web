@@ -14,6 +14,7 @@ use crate::matches::hub::{SharedHub, watch_into};
 use crate::matches::replay::replay;
 use crate::matches::sessions::Sessions;
 use crate::relays::pool::{Pool, Relays};
+use crate::voice::keys::VoiceKeys;
 
 /// Fetches demos.tf's overviews and builds the most played maps, so their first viewer does not
 /// wait.
@@ -136,26 +137,32 @@ pub(super) fn matches(options: &Options, keys: Option<&Arc<super::web::token::Ke
     Ok(Matches::One(hub))
 }
 
+/// The keys of the voice bot and of the other regions, as the options give them.
+pub(super) fn voice_keys(options: &Options) -> VoiceKeys {
+    VoiceKeys { bot: options.bot_key.clone(), peer: options.peer_key.clone(), shared: options.voice_key.clone() }
+}
+
 /// Who is who in a team's voice channel. The list is kept in the store, and kept the same as the
-/// one on the stv.tf that holds it for all regions (`--voice-home`, unset on that one itself).
-/// Where voice is taken in and the sites share a key, the sites are asked who a Discord user is
+/// one on the stv.tf that holds it for all regions (`--voice-home`, unset on that one itself),
+/// asked with the regions' key. Where voice is taken in and the sites share a key, the sites are
+/// asked who a Discord user is
 /// (`--link-sites`, each as `--home`; else `--home` itself).
 pub(super) fn who_is_who(
     options: &Options,
     keys: Option<&Arc<super::web::token::Keys>>,
-    voice_key: Option<&str>,
+    voice_keys: &VoiceKeys,
 ) -> super::voice::who::WhoIsWho {
-    let sites: Vec<_> = match (keys, voice_key) {
-        (Some(keys), Some(_)) => options.link_sites.iter().map(|s| super::web::voice::who_sync::site(s, keys.clone())).collect(),
+    let sites: Vec<_> = match (keys, voice_keys.on()) {
+        (Some(keys), true) => options.link_sites.iter().map(|s| super::web::voice::who_sync::site(s, keys.clone())).collect(),
         _ => Vec::new(),
     };
-    super::voice::who::WhoIsWho::new(options.sessions.as_deref(), options.voice_home.as_deref().zip(voice_key), sites)
+    super::voice::who::WhoIsWho::new(options.sessions.as_deref(), options.voice_home.as_deref().zip(voice_keys.to_home()), sites)
 }
 
 /// The cameras casters placed on maps: kept in the store, and kept the same as those on the
 /// stv.tf that holds who is who (`--voice-home`).
-pub(super) fn cameras(options: &Options, voice_key: Option<&str>) -> super::cameras::Cameras {
-    super::cameras::Cameras::new(options.sessions.as_deref(), options.voice_home.as_deref().zip(voice_key))
+pub(super) fn cameras(options: &Options, voice_keys: &VoiceKeys) -> super::cameras::Cameras {
+    super::cameras::Cameras::new(options.sessions.as_deref(), options.voice_home.as_deref().zip(voice_keys.to_home()))
 }
 
 /// The sites asked for their league's names of players: the same sites that are asked who a

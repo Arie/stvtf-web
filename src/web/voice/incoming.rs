@@ -1,5 +1,5 @@
 //! Voice from outside a match (a team's Discord, through the bot): `POST /w/<id>/voice` with the
-//! bot's key. Off without `STVTF_VOICE_KEY`.
+//! bot's key. Off without one (`STVTF_BOT_KEY`, or `STVTF_VOICE_KEY`).
 
 use std::sync::Arc;
 
@@ -15,6 +15,7 @@ use crate::voice::Seen;
 use crate::voice::feed::{MAX_DELAY, Speaker};
 use crate::voice::hold::Took;
 use crate::voice::ids::is_voice_id;
+use crate::voice::keys::is_key;
 
 /// The most frames in a post (0.64 s), and the longest a frame is in base64.
 const MAX_FRAMES: usize = 32;
@@ -50,10 +51,13 @@ pub(in crate::web) struct VoicePost {
 /// The longest a post's id is.
 const MAX_ID: usize = 40;
 
-/// Whether `given` is the key, compared without stopping at the first difference.
-pub(in crate::web) fn is_key(key: &str, given: Option<&str>) -> bool {
-    let Some(given) = given else { return false };
-    key.len() == given.len() && key.bytes().zip(given.bytes()).fold(0, |d, (a, b)| d | (a ^ b)) == 0
+/// What a request with the bot's key is answered before anything else, if it lacks it: not
+/// found where no voice is taken in, else unauthorized.
+pub(in crate::web) fn not_the_bot(app: &App, bearer: Option<&str>) -> Option<Response> {
+    if !app.voice.keys.on() {
+        return Some(StatusCode::NOT_FOUND.into_response());
+    }
+    (!app.voice.keys.is_bot(bearer)).then(|| StatusCode::UNAUTHORIZED.into_response())
 }
 
 /// `[U:1:<account>]`.
@@ -67,9 +71,8 @@ fn is_steamid(s: &str) -> bool {
 const MAX_NAME: usize = 40;
 
 pub(in crate::web) fn post_voice(app: &App, m: &Arc<Session>, bearer: Option<&str>, said: VoicePost) -> Response {
-    let Some(key) = &app.voice.key else { return StatusCode::NOT_FOUND.into_response() };
-    if !is_key(key, bearer) {
-        return StatusCode::UNAUTHORIZED.into_response();
+    if let Some(no) = not_the_bot(app, bearer) {
+        return no;
     }
     // The key says it is our bot; the invite, that whoever brought it in was let into this match.
     if !is_key(m.voice_invite(), said.invite.as_deref()) {
@@ -138,7 +141,7 @@ pub(in crate::web) fn get_voice_invite(app: &App, m: Option<&Session>, who: &cra
     if super::who::reviewed(app, m, who).is_some() {
         return Json(serde_json::json!({ "review": true })).into_response();
     }
-    let Some(m) = m.filter(|m| m.is_live() && app.voice.key.is_some() && has_say(app, m, who)) else {
+    let Some(m) = m.filter(|m| m.is_live() && app.voice.keys.on() && has_say(app, m, who)) else {
         return StatusCode::NO_CONTENT.into_response();
     };
     let invite = serde_json::json!({ "invite": m.voice_invite(), "bot": app.voice.bot });

@@ -106,9 +106,15 @@ struct Cli {
     /// The organiser's key, where no site signs people in.
     #[arg(long, value_name = "KEY", env = "STVTF_ADMIN_KEY", hide_env_values = true)]
     admin_key: Option<String>,
-    /// The voice bot's key.
+    /// The one key of before for the voice bot and the other regions: both, while it is set.
     #[arg(long, value_name = "KEY", env = "STVTF_VOICE_KEY", hide_env_values = true)]
     voice_key: Option<String>,
+    /// The voice bot's key, for this region alone.
+    #[arg(long, value_name = "KEY", env = "STVTF_BOT_KEY", hide_env_values = true)]
+    bot_key: Option<String>,
+    /// The key the regions ask each other with, for who is who and the cameras.
+    #[arg(long, value_name = "KEY", env = "STVTF_PEER_KEY", hide_env_values = true)]
+    peer_key: Option<String>,
     /// Where the voice bot is added to a Discord server.
     #[arg(long, value_name = "URL", env = "STVTF_VOICE_BOT")]
     voice_bot: Option<String>,
@@ -183,10 +189,13 @@ pub(crate) struct Options {
     pub(crate) relay_daemon: Option<PathBuf>,
     /// Ask the relay process on this socket how many TF2 clients it has, and say.
     pub(crate) relay_clients: Option<PathBuf>,
-    /// The site's key (hex), the organiser's, and the voice bot's.
+    /// The site's key (hex), the organiser's, and those of the voice bot and the other regions
+    /// (`voice::keys`).
     pub(crate) token_key: Option<String>,
     pub(crate) admin_key: Option<String>,
     pub(crate) voice_key: Option<String>,
+    pub(crate) bot_key: Option<String>,
+    pub(crate) peer_key: Option<String>,
     /// Where the voice bot is added to a Discord server.
     pub(crate) voice_bot: Option<String>,
     pub(crate) mumble_anywhere: bool,
@@ -245,6 +254,8 @@ impl Options {
             token_key: set(cli.token_key),
             admin_key: set(cli.admin_key),
             voice_key: set(cli.voice_key),
+            bot_key: set(cli.bot_key),
+            peer_key: set(cli.peer_key),
             voice_bot: set(cli.voice_bot),
             mumble_anywhere: cli.mumble_anywhere,
             voice_home: set(cli.voice_home),
@@ -414,6 +425,8 @@ mod tests {
             "STVTF_TOKEN_KEY",
             "STVTF_ADMIN_KEY",
             "STVTF_VOICE_KEY",
+            "STVTF_BOT_KEY",
+            "STVTF_PEER_KEY",
             "STVTF_VOICE_BOT",
             "STVTF_MUMBLE_ANYWHERE",
             "STVTF_VOICE_HOME",
@@ -429,7 +442,9 @@ mod tests {
         for name in names {
             assert!(env(name).is_some(), "{name}");
         }
-        for secret in ["STVTF_TOKEN_KEY", "STVTF_ADMIN_KEY", "STVTF_VOICE_KEY", "STVTF_DISCORD_CLIENT_SECRET"] {
+        for secret in
+            ["STVTF_TOKEN_KEY", "STVTF_ADMIN_KEY", "STVTF_VOICE_KEY", "STVTF_BOT_KEY", "STVTF_PEER_KEY", "STVTF_DISCORD_CLIENT_SECRET"]
+        {
             assert!(env(secret).unwrap().is_hide_env_values_set(), "{secret}");
         }
     }

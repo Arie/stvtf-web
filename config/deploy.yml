@@ -33,8 +33,10 @@ builder:
   context: ..
   dockerfile: Dockerfile
 
-# STVTF_VOICE_KEY is the voice bot's key (see stvtf-voice-bot): without it a region takes no
-# voice in. Europe sets more (deploy.eu.yml), because people link Steam there.
+# STVTF_BOT_KEY is the voice bot's key for the region (see stvtf-voice-bot; .kamal/secrets.REGION):
+# without it a region takes no voice in. STVTF_PEER_KEY is the regions' among each other, and
+# STVTF_VOICE_KEY the one key of before, for both. Europe sets more (deploy.eu.yml), because
+# people link Steam there.
 env:
   clear:
     # Where the voice bot is added to a Discord server, shown with a match's invite.
@@ -50,6 +52,8 @@ env:
   secret:
     - STVTF_TOKEN_KEY
     - STVTF_VOICE_KEY
+    - STVTF_BOT_KEY
+    - STVTF_PEER_KEY
     - SENTRY_DSN
 
 # The map cache (BSPs from fastdl, extracted geometry) survives deploys. The volume also holds

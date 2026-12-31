@@ -7,7 +7,6 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
-use super::incoming::is_key;
 use crate::app::App;
 use crate::replicated::TIMEOUT;
 use crate::voice::ids::{is_voice_id, parse_steamid};
@@ -33,11 +32,19 @@ pub(crate) fn site(home: &str, keys: Arc<Keys>) -> Site {
     Site { name, ask: Box::new(ask) }
 }
 
+/// What a request from another stv.tf is answered before anything else, if it lacks the regions'
+/// key: not found where there is none, else unauthorized.
+fn not_a_region(app: &App, bearer: Option<&str>) -> Option<Response> {
+    if !app.voice.keys.peered() {
+        return Some(StatusCode::NOT_FOUND.into_response());
+    }
+    (!app.voice.keys.is_peer(bearer)).then(|| StatusCode::UNAUTHORIZED.into_response())
+}
+
 /// `GET /voice/known?since=<version>`, for another stv.tf: what changed since.
 pub(in crate::web) fn get_known(app: &App, bearer: Option<&str>, since: u64) -> Response {
-    let Some(key) = &app.voice.key else { return StatusCode::NOT_FOUND.into_response() };
-    if !is_key(key, bearer) {
-        return StatusCode::UNAUTHORIZED.into_response();
+    if let Some(no) = not_a_region(app, bearer) {
+        return no;
     }
     let (version, known) = app.voice.who.since(since);
     Json(serde_json::json!({ "version": version, "known": known })).into_response()
@@ -45,9 +52,8 @@ pub(in crate::web) fn get_known(app: &App, bearer: Option<&str>, since: u64) -> 
 
 /// `POST /voice/known`, from another stv.tf: what was said on a page there.
 pub(in crate::web) fn post_known(app: &App, bearer: Option<&str>, said: &RegionEntry) -> Response {
-    let Some(key) = &app.voice.key else { return StatusCode::NOT_FOUND.into_response() };
-    if !is_key(key, bearer) {
-        return StatusCode::UNAUTHORIZED.into_response();
+    if let Some(no) = not_a_region(app, bearer) {
+        return no;
     }
     let steamid = said.steamid.as_deref().map(parse_steamid);
     if !is_voice_id(&said.id) || steamid == Some(None) {

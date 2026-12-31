@@ -4,7 +4,7 @@
 //!
 //! One stv.tf holds the list for all (`STVTF_VOICE_HOME` names it to the others; the one named
 //! has none set). The others tell it what is said on their pages and ask it what changed, with
-//! the voice bot's key:
+//! the regions' key:
 //!
 //! - `GET /voice/known?since=<version>`: what changed since, and the `version` of that.
 //! - `POST /voice/known`: `id` is `steamid` (or with none, nobody), by the `name` they talk under.
@@ -172,7 +172,7 @@ fn read(data: &[u8]) -> Option<WhoList> {
     Some(WhoList { version: 1, had: 0, untold, known })
 }
 
-/// Asks the stv.tf at `url` with the bot's `key`.
+/// Asks the stv.tf at `url` with the regions' `key`.
 fn over_http(url: &str, key: &str) -> HomeClient {
     let home = Home::new(url, key);
     Box::new(move |_, path, body| {
@@ -185,7 +185,7 @@ fn over_http(url: &str, key: &str) -> HomeClient {
 }
 
 impl WhoIsWho {
-    /// The list kept in `dir`; with a `home` (its address and the bot's key), kept the same as
+    /// The list kept in `dir`; with a `home` (its address and the regions' key), kept the same as
     /// the one there; with `sites`, they are asked who a Discord user is.
     pub(crate) fn new(dir: Option<&Path>, home: Option<(&str, &str)>, sites: Vec<Site>) -> Self {
         Self::asking(dir, home.map(|(url, key)| over_http(url, key)), sites)

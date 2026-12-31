@@ -212,12 +212,12 @@ fn a_live_match_opens_a_room_that_records_it_from_then_on() {
     sessions.stop_all();
 }
 
-/// A map's cameras: placed by the site's streamers, another stv.tf with the bot's key, anyone
+/// A map's cameras: placed by the site's streamers, another stv.tf with the regions' key, anyone
 /// where nobody signs in; taken by a room's relay as its admin puts it there.
 #[test]
 fn cameras_are_placed_by_streamers_and_a_rooms_admin_puts_its_relay_at_one() {
     let (mut app, key, _dir) = site_app();
-    app.voice.key = Some("k".into());
+    app.voice.keys.shared = Some("k".into());
     let placed = r#"{"name":"Mid","pos":[735,424,1348],"aim":[0,0,428]}"#;
     assert!(post(&app, "/cameras/cp_gullywash_f9", "", placed).starts_with("HTTP/1.1 403"));
     let guest = signed_in(&app, &key, r#"{"uid":"7656","name":"Guest","streamer":false}"#);

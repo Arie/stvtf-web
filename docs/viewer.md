@@ -65,7 +65,7 @@ localhost); the overlay has none. Where it cannot play (Firefox on Android has n
 the button says so when clicked.
 
 Voice from outside the match (a team's Discord, through the voice bot): `POST /w/<id>/voice` with
-`Authorization: Bearer <STVTF_VOICE_KEY>` and `{"invite": "<the match's>", "steamid": "[U:1:N]",
+`Authorization: Bearer <the bot's key: STVTF_BOT_KEY, or STVTF_VOICE_KEY>` and `{"invite": "<the match's>", "steamid": "[U:1:N]",
 "frames": ["<base64 Opus>", …], "delay": <seconds>}` (up to 32 frames of 20 ms; `delay` is how far
 the stream is behind the game where it was said, 90 unless said, 300 at most: each post its own,
 so a team's channel and others can feed one match). It is held until the stream reaches the tick

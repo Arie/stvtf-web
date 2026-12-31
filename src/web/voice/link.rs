@@ -7,7 +7,7 @@ use axum::Json;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 
-use super::incoming::is_key;
+use super::incoming::not_the_bot;
 use crate::app::App;
 use crate::matches::sessions::random_id;
 use crate::voice::ids::is_snowflake;
@@ -56,9 +56,8 @@ pub(in crate::web) fn linked(app: &App, state: &str, code: &str, began: Option<&
 
 /// `/voice/who?discord=<id>`: the Steam id linked to a Discord user, to the bot.
 pub(in crate::web) fn who(app: &App, bearer: Option<&str>, discord: Option<&str>) -> Response {
-    let Some(key) = &app.voice.key else { return StatusCode::NOT_FOUND.into_response() };
-    if !is_key(key, bearer) {
-        return StatusCode::UNAUTHORIZED.into_response();
+    if let Some(no) = not_the_bot(app, bearer) {
+        return no;
     }
     let Some(discord) = discord.filter(|d| is_snowflake(d)) else {
         return (StatusCode::BAD_REQUEST, "a Discord id").into_response();

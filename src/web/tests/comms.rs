@@ -241,7 +241,7 @@ fn two_teams_are_each_in_a_mumble_channel_of_their_own_on_one_server_or_two() {
 #[test]
 fn behind_a_site_only_who_has_a_say_brings_mumble_in() {
     let (mut app, key, _dir) = site_app();
-    app.voice.key = Some("k".into());
+    app.voice.keys.shared = Some("k".into());
     let exp = unix_now() + 60;
     let start = format!(r#"{{"connect":"connect 192.0.2.9:27020; password \"tv\"","owner":"7656","exp":{exp}}}"#);
     let opened = get(&app, &format!("/start?t={}", token::seal(&key, &start, [3; 12])), "");

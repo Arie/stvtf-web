@@ -24,12 +24,13 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
-use super::incoming::{has_say, is_key};
+use super::incoming::{has_say, not_the_bot};
 use crate::app::App;
 use crate::matches::sessions::Session;
 use crate::sync::lock;
 use crate::voice::feed::Put;
 use crate::voice::ids::{is_voice_id, parse_steamid};
+use crate::voice::keys::is_key;
 use crate::voice::who::Recalled;
 use crate::voice::{ChannelState, DiscordGoing};
 use crate::web::visitor::Who;
@@ -78,9 +79,8 @@ const MAX_CHANNELS: usize = 8;
 
 /// `POST <page>voice-status`, the bot's.
 pub(in crate::web) fn post_voice_status(app: &App, m: Option<&Session>, bearer: Option<&str>, said: Report) -> Response {
-    let Some(key) = &app.voice.key else { return StatusCode::NOT_FOUND.into_response() };
-    if !is_key(key, bearer) {
-        return StatusCode::UNAUTHORIZED.into_response();
+    if let Some(no) = not_the_bot(app, bearer) {
+        return no;
     }
     let Some(m) = m.filter(|m| m.is_live()) else { return (StatusCode::NOT_FOUND, "not a live match").into_response() };
     if !is_key(m.voice_invite(), said.invite.as_deref()) {
@@ -159,7 +159,7 @@ fn recall(app: &App, m: &Session) {
 
 /// The match whose voice `who` has a say in, if it is one and they have.
 fn theirs<'a>(app: &App, m: Option<&'a Session>, who: &Who) -> Option<&'a Session> {
-    m.filter(|m| m.is_live() && app.voice.key.is_some() && has_say(app, m, who))
+    m.filter(|m| m.is_live() && app.voice.keys.on() && has_say(app, m, who))
 }
 
 /// `GET <page>voice-comms`: where the bot is, in Discord or Mumble, and how it goes. No content
@@ -251,7 +251,7 @@ pub(in crate::web) fn post_voice_match(app: &App, m: Option<&Session>, v: &Match
     if m.is_some_and(|m| m.comms_of().is_some()) {
         return post_review_match(app, m, v, who);
     }
-    let Some(m) = m.filter(|m| m.is_live() && app.voice.key.is_some()) else {
+    let Some(m) = m.filter(|m| m.is_live() && app.voice.keys.on()) else {
         return (StatusCode::CONFLICT, "No voice here").into_response();
     };
     if !has_say(app, m, who) {
