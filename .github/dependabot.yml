@@ -17,3 +17,9 @@ updates:
     groups:
       dev-tools:
         patterns: ["*"]
+  # The base images in the Dockerfile, pinned by digest. `rust:1` follows the latest stable, as
+  # rust-toolchain.toml does.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

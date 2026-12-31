@@ -1,6 +1,7 @@
 # Built with the directory holding both repositories as context (stvtf-web depends on ../stvtf):
 #   docker build -f stvtf-web/Dockerfile .
-FROM rust:1-trixie AS build
+# Base images are pinned by digest; Dependabot moves the digests (.github/dependabot.yml).
+FROM rust:1-trixie@sha256:6b610a3d7898d4531aee71ec90b7ac072f128c323e5719af8ff8a97fd1fbe663 AS build
 WORKDIR /src
 COPY stvtf ./stvtf
 COPY stvtf-web ./stvtf-web
@@ -11,7 +12,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/stvtf-web/target \
     cargo build --release --locked && cp target/release/stvtf-web /usr/local/bin/
 
-FROM debian:trixie-slim
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 # An id no host account has: files in the volumes are nobody's on the host.
 RUN groupadd --system --gid 52100 stvtf && \
     useradd --system --uid 52100 --gid 52100 --home /data stvtf && \
