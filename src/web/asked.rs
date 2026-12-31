@@ -52,9 +52,12 @@ fn all(headers: &HeaderMap, name: HeaderName) -> String {
     values.join(", ")
 }
 
-/// `X-Forwarded-For`'s addresses, nearest hop last; none if any of it is not an address.
+/// `X-Forwarded-For`'s addresses, nearest hop last: read from the end, up to the first that is
+/// not an address. What our proxy wrote is at the end, whatever a client put before it.
 pub(super) fn forwarded(value: &str) -> Vec<IpAddr> {
-    value.split(',').filter(|a| !a.trim().is_empty()).map(|a| a.trim().parse()).collect::<Result<_, _>>().unwrap_or_default()
+    let mut hops: Vec<IpAddr> = value.rsplit(',').map_while(|a| a.trim().parse().ok()).collect();
+    hops.reverse();
+    hops
 }
 
 /// Who is asking (see [`client_of`]): none without the connection's address.

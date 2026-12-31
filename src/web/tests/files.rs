@@ -45,6 +45,41 @@ fn other_sites_read_what_is_public_and_frame_no_page_that_acts_for_someone() {
 }
 
 #[test]
+fn pages_load_only_our_own_files_and_only_those_that_act_refuse_frames() {
+    let (demo, _dir) = demo_app();
+    let policy =
+        |response: &str| response.lines().find_map(|l| l.strip_prefix("Content-Security-Policy: ")).unwrap_or_default().to_string();
+    let page = get(&demo, "/w/demo/", "");
+    assert!(page.starts_with("HTTP/1.1 200"), "{page:.200}");
+    let ours = policy(&page);
+    for part in ["default-src 'self'", "script-src 'self'", "style-src-elem 'self'", "object-src 'none'", "form-action 'self'"] {
+        assert!(ours.split("; ").any(|p| p == part), "{part} in {ours}");
+    }
+    assert!(!ours.contains("frame-ancestors") && !ours.contains("unsafe-eval"), "a match is for other sites' frames: {ours}");
+    assert!(page.contains("\r\nReferrer-Policy: same-origin\r\n"), "{page:.600}");
+    for acts in ["/", "/mumble", "/comms"] {
+        let policy = policy(&get(&demo, acts, ""));
+        assert!(policy.starts_with(&ours) && policy.ends_with("; frame-ancestors 'none'"), "{acts}: {policy}");
+    }
+    // A file, and what is not found, too.
+    assert_eq!(policy(&get(&demo, "/favicon.svg", "")), ours);
+    assert_eq!(policy(&get(&demo, "/no/such", "")), ours);
+}
+
+/// A site in front has https; a LAN with an organiser's key, or no key, has plain http.
+#[test]
+fn browsers_are_told_to_come_over_https_only_where_a_site_is_in_front() {
+    let (site, _key, _dir) = site_app();
+    let told = get(&site, "/w/demo/", "");
+    assert!(told.contains("\r\nStrict-Transport-Security: max-age=2592000\r\n"), "{told:.600}");
+    let (mut lan, _dir) = demo_app();
+    assert!(!get(&lan, "/w/demo/", "").contains("Strict-Transport-Security"));
+    lan.keys = Some(Arc::new(token::Keys::random()));
+    lan.admin_key = Some("event key".into());
+    assert!(!get(&lan, "/", "").contains("Strict-Transport-Security"));
+}
+
+#[test]
 fn nothing_is_changed_at_another_sites_asking() {
     let many = app(Matches::Many(Sessions::new(false, 1, 20.0)));
     let body = "connect=192.0.2.1%3A27020+tv";

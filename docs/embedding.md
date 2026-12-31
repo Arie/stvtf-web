@@ -7,6 +7,9 @@ Put a start link (from serveme.tf's API) in an iframe. `view=overlay`, `delay=<s
 `/start?t=…&view=overlay&delay=5&names=1` opens `/w/<id>/overlay/5?names=1`. `side=0` leaves out
 the events and chat.
 
+Match and room pages may be framed by any site. The front page, `/comms`, `/mumble` and
+`/discord` may not (`X-Frame-Options: DENY`, `frame-ancestors 'none'`).
+
 The page talks to its parent with `postMessage`. Every message has `stvtf: 1` and arrives as the
 map shows it, so after any delay. Players are `{id, name, steamid, steamid64, team, class}`;
 `steamid` is `[U:1:…]` (`BOT` for bots, whose `steamid64` is null).

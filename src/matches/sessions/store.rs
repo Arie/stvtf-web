@@ -107,7 +107,7 @@ impl Store {
     /// Writes `plain` as `name`, sealed when there are keys.
     pub(crate) fn put(&self, name: &str, plain: &[u8]) -> Result<()> {
         std::fs::create_dir_all(&self.dir)?;
-        let data = self.keys.as_ref().map_or_else(|| plain.to_vec(), |k| k.seal(plain));
+        let data = self.keys.as_ref().map_or_else(|| plain.to_vec(), |k| k.seal_file(plain));
         Ok(write_atomic(&self.path(name), &data)?)
     }
 
@@ -174,7 +174,7 @@ impl Store {
     pub(crate) fn take(&self, name: &str) -> Result<Vec<u8>> {
         let data = std::fs::read(self.path(name))?;
         Ok(match &self.keys {
-            Some(k) => k.unseal(&data)?,
+            Some(k) => k.open_file(&data)?,
             None => data,
         })
     }

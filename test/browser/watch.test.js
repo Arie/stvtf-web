@@ -76,12 +76,19 @@ after(async () => {
   rmSync(cache, { recursive: true, force: true });
 });
 
-// A page whose errors fail the test, except the expected 404 for the map's overview.
+// A page whose errors fail the test, except the expected 404 for the map's overview. What the
+// Content-Security-Policy refuses, in any frame, is an error too.
 async function open() {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   /** @type {string[]} */
   const errors = [];
   page.on("pageerror", e => errors.push(e.stack ?? e.message));
+  await page.exposeFunction("refusedByPolicy", refused => errors.push(`Content-Security-Policy: ${refused}`));
+  await page.addInitScript(() =>
+    addEventListener("securitypolicyviolation", e =>
+      window.refusedByPolicy(`${e.effectiveDirective} refused ${e.blockedURI} on ${e.documentURI}`),
+    ),
+  );
   await page.addInitScript(viewState);
   page.on("console", m => {
     const at = m.location().url;

@@ -5,7 +5,7 @@ use super::*;
 use crate::app::Matches;
 use crate::cli::Options;
 use crate::matches::hub::{SharedHub, publish};
-use crate::start::{demo_files, many};
+use crate::start::{admin_key, demo_files, many};
 use crate::testing::{TempDir, app, server};
 use crate::web::MAX_STREAMS_PER_CLIENT;
 
@@ -78,4 +78,18 @@ fn a_missing_demo_folder_stops_the_server_from_starting() {
     let missing = dir.join("nothing");
     let options = Options::parse_from(["--demos".to_string(), missing.to_str().unwrap().to_string()]).unwrap();
     assert!(many(&options, None).is_err());
+}
+
+#[test]
+fn a_public_server_does_not_start_without_a_key() {
+    let options =
+        |args: &[&str]| Options::parse_from(args.iter().chain(&["--token-key=", "--voice-key="]).map(ToString::to_string)).unwrap();
+    let refused = admin_key(&options(&["--public", "--admin-key="]), false).unwrap_err().to_string();
+    assert!(refused.contains("STVTF_TOKEN_KEY") && refused.contains("STVTF_ADMIN_KEY"), "{refused}");
+    assert!(admin_key(&options(&["host:27020", "--public", "--admin-key="]), false).is_err(), "one match too");
+    assert_eq!(admin_key(&options(&["--public", "--admin-key="]), true).unwrap(), None, "the site's key");
+    assert_eq!(admin_key(&options(&["--public", "--admin-key", "k"]), false).unwrap().as_deref(), Some("k"));
+    // At a LAN, as before: no key needed.
+    assert_eq!(admin_key(&options(&["--listen", "0.0.0.0:8080", "--admin-key="]), false).unwrap(), None);
+    assert!(admin_key(&options(&["--admin-key", "k"]), true).is_err(), "not both");
 }

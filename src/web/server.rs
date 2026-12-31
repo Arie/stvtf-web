@@ -124,13 +124,14 @@ async fn traced(req: axum::extract::Request, next: axum::middleware::Next) -> ax
     res
 }
 
-/// The routes with their layers: `nosniff`, GET readable by any site (`<stv-map>` embeds),
-/// cross-site writes refused, the front page not framed.
+/// The routes with their layers: `nosniff`, what a page may load (`secure`), GET readable by any
+/// site (`<stv-map>` embeds), cross-site writes refused, the front page not framed.
 pub(crate) fn router(app: Shared) -> Router {
     let (all, acting) = super::routes::routes(&app);
-    let unframed = SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    all.merge(acting.layer(unframed))
+    let secure = super::secure::headers(app.https());
+    all.merge(acting.layer(super::secure::unframed()))
         .with_state(app)
+        .layer(secure)
         .layer(DefaultBodyLimit::max(super::limits::MAX_REQUEST as usize))
         .layer(CsrfLayer::new())
         .layer(SetResponseHeaderLayer::overriding(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))

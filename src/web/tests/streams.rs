@@ -232,18 +232,45 @@ fn only_a_proxy_of_ours_is_believed_about_the_client() {
     assert_eq!(client_of(true, &[ip("81.2.69.160"), ip("2a06:98c0::1")], ip("172.18.0.2")), ip("81.2.69.160"));
     // Straight to our proxy, claiming to be Cloudflare: themselves.
     assert_eq!(client_of(true, &[ip("81.2.69.160"), ip("162.158.1.2"), ip("89.160.20.112")], ip("172.18.0.2")), ip("89.160.20.112"));
+    assert_eq!(client_of(true, &[ip("127.0.0.1"), ip("89.160.20.112")], ip("172.18.0.2")), ip("89.160.20.112"));
     assert_eq!(client_of(false, &claimed, ip("172.18.0.2")), ip("172.18.0.2"), "nobody is believed where no proxy is in front");
     assert!(is_cloudflare(ip("104.27.255.255")) && !is_cloudflare(ip("104.28.0.0")));
     assert!(is_cloudflare(ip("::ffff:173.245.63.1")) && !is_cloudflare(ip("2a06:98c8::")));
 }
 
+/// A Cloudflare Worker's requests come from a Cloudflare address, with what it wrote before it.
 #[test]
-fn forwarded_addresses_are_read_in_order() {
+fn a_second_cloudflare_hop_is_the_client_and_not_believed() {
+    let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+    let worker = ip("2a06:98c0:3600::103");
+    for forged in ["127.0.0.1", "203.0.113.9", "10.0.0.1", "162.158.9.9"] {
+        assert_eq!(client_of(true, &[ip(forged), worker, ip("162.158.1.2")], ip("172.18.0.2")), ip("2a06:98c0:3600::"), "{forged}");
+    }
+    // Nor a second proxy of ours: a visitor at a LAN's proxy cannot be another.
+    assert_eq!(client_of(true, &[ip("192.168.1.7"), ip("192.168.1.50")], ip("127.0.0.1")), ip("192.168.1.50"));
+}
+
+#[test]
+fn no_address_from_a_header_is_this_machine() {
+    let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+    let nobody = ip("0.0.0.0");
+    assert_eq!(client_of(true, &[ip("127.0.0.1")], ip("172.18.0.2")), nobody);
+    assert_eq!(client_of(true, &[ip("::1")], ip("172.18.0.2")), nobody);
+    assert_eq!(client_of(true, &[ip("::ffff:127.0.0.1"), ip("162.158.1.2")], ip("172.18.0.2")), nobody);
+    assert_eq!(client_of(true, &[], ip("127.0.0.1")), nobody, "behind a proxy, nor is who connected");
+    assert!(counted(None, None, nobody).is_some());
+    assert_eq!(client_of(false, &[], ip("127.0.0.1")), ip("127.0.0.1"));
+}
+
+#[test]
+fn forwarded_addresses_are_read_from_the_end_up_to_the_first_that_is_none() {
     let forwarded = |value: &str| asked::forwarded(value).iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
     assert_eq!(forwarded("203.0.113.9"), "203.0.113.9");
     assert_eq!(forwarded("198.51.100.7, 203.0.113.9"), "198.51.100.7 203.0.113.9");
     assert_eq!(forwarded("2001:db8::1"), "2001:db8::1");
     assert_eq!(forwarded("203.0.113.9, nonsense"), "");
+    assert_eq!(forwarded("x, 203.0.113.9"), "203.0.113.9");
+    assert_eq!(forwarded("198.51.100.7, , 81.2.69.160,162.158.1.2"), "81.2.69.160 162.158.1.2");
     assert_eq!(forwarded(""), "");
 }
 

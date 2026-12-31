@@ -40,7 +40,9 @@ Given `HOST:TVPORT`, it watches only that match, at `/`. `--replay` plays a save
   `--linger 1440` for a day. `--sessions` keeps the links across restarts.
 - `--max-matches` caps matches at once; when full, the one unwatched longest (3 minutes at least)
   makes room.
-- `--public` refuses private and internal addresses.
+- `--public` is for a server on the internet: it refuses private and internal addresses, and does
+  not start without `STVTF_TOKEN_KEY` ([a site](site.md) signs people in) or an
+  [organiser key](#organiser-key), as anyone could start matches, upload and list the recordings.
 
 ## Limits per person
 
@@ -55,8 +57,10 @@ once) and ask the leagues for a room's names (4 a minute) is limited too, each t
 This machine has no limit.
 
 The address is whoever connected. Behind a proxy that is the proxy, so pass `--behind-proxy`
-(or set `STVTF_BEHIND_PROXY=1`): the address is then taken from the proxy's `X-Forwarded-For`.
-Only do so when nobody can reach the server except through the proxy.
+(or set `STVTF_BEHIND_PROXY=1`): the address is then the last in `X-Forwarded-For`, which the
+proxy wrote, or the one before it when that last one is Cloudflare's. Nothing a client wrote
+before those is read. Only do so when nobody can reach the server except through the proxy.
+Behind a proxy no address counts as this machine.
 
 ## Organiser key
 
@@ -68,7 +72,8 @@ asked for again. It cannot be combined with `STVTF_TOKEN_KEY`.
 
 ## Sessions
 
-`--sessions DIR` keeps a file per match (sealed with `STVTF_TOKEN_KEY` when set) and picks them up
+`--sessions DIR` keeps a file per match (sealed with a key derived from `STVTF_TOKEN_KEY` when
+set, see [tokens](site.md#tokens)) and picks them up
 on start, same links, same feed: a restart is a pause of a second or two. Rooms are saved there
 too, see [rooms](rooms.md#across-restarts).
 

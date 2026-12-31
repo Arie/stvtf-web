@@ -61,7 +61,8 @@ TF2 only plays demos recorded on its current version; a room says so when it can
 
 - Open TCP 8080 (the page) and UDP 27100–27109 (the rooms in TF2) in the firewall. Each room
   takes one UDP port while it is open, so the range is how many rooms TF2 can be in at once.
-- Leave out `--public`: it refuses private and internal addresses, LAN servers among them.
+- Leave out `--public`: it refuses private and internal addresses, LAN servers among them, and
+  does not start without a key.
 - `--relay-host` should be an IP address: the *Open in TF2* link needs one.
 - Map backgrounds come from the internet (demos.tf's overviews, map files from serveme.tf's
   public fastdl, cached in `cache/`). Without internet, see [At a LAN](#at-a-lan).
@@ -158,7 +159,8 @@ Teams' voice from a Mumble server at the LAN can be put on their match. Discord 
 - Each room that TF2 clients are in uses one port of `--relay-ports`.
 - 512 pages can be open at once, 32 from one address.
 - One person (at a LAN: one address) can have 4 matches and 2 rooms going. Whoever entered the
-  organiser's key, and the machine the site runs on, have no such limit.
+  organiser's key, and the machine the site runs on (not with `--behind-proxy`), have no such
+  limit.
 - The site watches 20 matches at once; `--max-matches` changes that.
 - How often one address may open matches, rooms and playbacks, upload, and change a room is
   limited, enough for 16 people behind it. A NAT or proxy in front makes everyone one address:

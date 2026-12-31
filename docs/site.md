@@ -16,6 +16,14 @@ does not list, a list token starts nothing.
 | `{"list": true, "exp"}`                          | `GET /matches` with `Authorization: Bearer TOKEN`                                                  |
 | `{"signin": {"uid", "name", "streamer"}, "exp"}` | sign-in, see below                                                                                 |
 
+The site seals these with the shared key itself, as it opens the two stv.tf makes for it: the
+one that asks who a Discord user is (`{"link", "exp"}`) and the one that asks for league names
+(`{"league": true, "exp"}`). What only stv.tf seals and opens has keys of its own, derived from
+the shared one with HKDF-SHA256 (no salt; `info` is `stv.tf user cookie v1` for the `stvtf_user`
+cookie, `stv.tf stored files v1` for the files in `--sessions`): a token is no cookie and no
+file, and the other way round. Cookies and files sealed with the shared key, from before the
+keys were derived, still open.
+
 With a key set, matches start from start links, and from the front page (`/`: a connect string,
 a demos.tf link or an upload) for whoever is signed in, as theirs. The SourceTV password is never
 readable in a URL.
@@ -99,3 +107,24 @@ profile. Streamers may make themselves admin in any room.
 adds it (`STVTF_VOICE_BOT`; not found without). `/mumble` says the same for Mumble, and lists the certificates the voice bot signs in to Mumble servers by (name and SHA-1), for
 a server's admins to know it by or register; `/mumble.json` is the same for a script (`name`,
 `sha1`, `sha256`): `app/mumble.json`, written from the certificates when those change; the page lists it.
+
+## Headers
+
+Every answer has `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` (a match's
+or room's link is all it takes to watch, so no other site is told it) and a
+`Content-Security-Policy`:
+
+```
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self';
+img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'
+```
+
+Pages load only stv.tf's own files and run no inline script. `style` attributes are allowed
+(the feed and the HUD write them), `<style>` elements are not; `data:` pictures are icons in the
+CSS and camera snapshots. A page that needs a file from elsewhere needs it named here
+(`src/web/secure.rs`): the browser test fails on anything the policy refuses.
+
+With `STVTF_TOKEN_KEY` (a site with https in front) answers also have
+`Strict-Transport-Security: max-age=2592000` (30 days), and cookies are `Secure`.
+
+Which pages other sites may frame: [embedding](embedding.md#iframe).

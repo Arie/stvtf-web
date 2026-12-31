@@ -1,7 +1,8 @@
 # Deploying stv.tf
 
 `config/deploy.yml` is the Kamal config: one app per region on the serveme.tf web hosts.
-`STVTF_TOKEN_KEY` comes from `~/.config/stvtf/token.key` (shared with serveme.tf).
+`STVTF_TOKEN_KEY` comes from `~/.config/stvtf/token.key` (shared with serveme.tf): `bin/build` and
+`bin/deploy` stop when that file is missing, empty or not 64 hex digits, and the server does not start without it.
 
 | command                          |                                                                                                         |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -235,7 +236,8 @@ nobody asks about stops after 2 minutes.
 
 `Dockerfile` builds the server with the directory holding both repositories as context:
 `docker build -f stvtf-web/Dockerfile .` (`Dockerfile.dockerignore` keeps it to the two crates).
-Listens on 8080, caches maps in `/data`, answers `/up` for health checks.
+Listens on 8080, caches maps in `/data`, answers `/up` for health checks. It runs `--public`, so
+it needs `STVTF_TOKEN_KEY` (or `STVTF_ADMIN_KEY`) to start.
 
 The rendered overviews go into each region's cache volume by hand, once and again when the
 bundles change (see [running](running.md#maps)): copy the two bundles to the host, then
