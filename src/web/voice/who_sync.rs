@@ -60,7 +60,7 @@ pub(in crate::web) fn post_known(app: &App, bearer: Option<&str>, said: &RegionE
     if !matches!(said.by.as_str(), "" | CASTER) {
         return (StatusCode::BAD_REQUEST, "Invalid").into_response();
     }
-    app.voice.who.take_from_region(&said.id, steamid.flatten().as_deref(), &name, &said.src, &said.by);
+    app.voice.who.take_from_region(&said.id, steamid.flatten().as_deref(), &name, &said.src, &said.by, said.had);
     StatusCode::NO_CONTENT.into_response()
 }
 

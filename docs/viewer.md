@@ -140,7 +140,10 @@ holds the next time the same person is in a channel.
 Linking, so that it need not be done by hand: `GET /voice/link` signs a visitor in with Discord
 (`identify connections`) and keeps the Steam account Discord verified as theirs
 (`voice-links.json` under `--sessions`). The bot asks `GET /voice/who?discord=<user id>` with its
-key: `{"steamid": "[U:1:N]"}` or null. Needs a Discord application: `STVTF_DISCORD_CLIENT_ID`,
+key: `{"steamid": "[U:1:N]"}` or null. `POST /voice/forget` `{"id"}`, the bot's too, when someone
+asks it to (`/stv unlink`; in Mumble `!unlink`): their link is dropped, and what
+`voice-who.json` has of them, in every region ([deploy](deploy.md#voice-from-discord)). Not
+their voice in demos already kept. Linking needs a Discord application: `STVTF_DISCORD_CLIENT_ID`,
 `STVTF_DISCORD_CLIENT_SECRET`, and `STVTF_DISCORD_REDIRECT` (this site's `/voice/linked`, as the
 application has it).
 

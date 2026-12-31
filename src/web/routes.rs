@@ -149,6 +149,7 @@ pub(super) fn routes(app: &Shared) -> (Routes, Routes) {
         .route("/voice/link", get(voice::link))
         .route("/voice/linked", get(voice::linked))
         .route("/voice/who", get(voice::who))
+        .route("/voice/forget", post(voice::forget))
         .route("/voice/mumble", get(voice::mumble_jobs))
         .route("/voice/known", get(voice::known).post(voice::told))
         .route("/cameras", get(cameras::all))

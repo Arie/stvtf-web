@@ -317,6 +317,41 @@ fn who_is_who_is_told_to_and_asked_of_the_stv_tf_that_holds_it_with_the_bots_key
 }
 
 #[test]
+fn the_bot_has_someone_unlinked_and_erased_from_who_is_who() {
+    let (app, _id) = voice_app();
+    let ask = |key: &str, method: &str, path: &str, body: &str| {
+        let send = format!(
+            "{method} {path} HTTP/1.1\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        request_to(&app, send.as_bytes()).1
+    };
+    app.voice.links.link("77".into(), "[U:1:9]".into());
+    assert!(ask("k", "POST", "/voice/known", r#"{"id":"77","steamid":"[U:1:9]","name":"arie","by":"caster"}"#).starts_with("HTTP/1.1 204"));
+    assert!(ask("wrong", "POST", "/voice/forget", r#"{"id":"77"}"#).starts_with("HTTP/1.1 401"));
+    assert!(ask("k", "POST", "/voice/forget", r#"{"id":"a b"}"#).starts_with("HTTP/1.1 400"));
+    assert!(ask("k", "GET", "/voice/who?discord=77", "").contains(r#""steamid":"[U:1:9]""#), "still linked");
+    assert!(ask("k", "POST", "/voice/forget", r#"{"id":"77"}"#).starts_with("HTTP/1.1 204"));
+    assert!(ask("k", "GET", "/voice/who?discord=77", "").contains(r#""steamid":null"#));
+    assert_eq!(app.voice.who.recall("77"), None);
+    // The other regions are told: their id alone, marked as erased.
+    let changed = ask("k", "GET", "/voice/known?since=1", "");
+    assert!(changed.contains(r#"{"by":"erased","id":"77","name":"","src":"","steamid":null,"v":2}"#), "{changed}");
+    // What a region said before it knew is not taken; nor is a mark of its own making.
+    assert!(
+        ask("k", "POST", "/voice/known", r#"{"id":"77","steamid":"[U:1:9]","name":"arie","by":"caster","had":1}"#)
+            .starts_with("HTTP/1.1 204")
+    );
+    assert_eq!(app.voice.who.recall("77"), None);
+    assert!(ask("k", "POST", "/voice/known", r#"{"id":"78","by":"erased"}"#).starts_with("HTTP/1.1 400"));
+    assert!(ask("k", "POST", "/voice/forget", r#"{"id":"77"}"#).starts_with("HTTP/1.1 204"), "again: the same");
+    let mut keyless = voice_app();
+    keyless.0.voice.key = None;
+    let send = "POST /voice/forget HTTP/1.1\r\nAuthorization: Bearer k\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"id\":\"77\"}";
+    assert!(request_to(&keyless.0, send.as_bytes()).1.starts_with("HTTP/1.1 404"), "off without a key");
+}
+
+#[test]
 fn someone_in_mumble_is_known_by_who_they_are_on_their_server() {
     let (app, id) = voice_app();
     let Matches::Many(sessions) = &app.matches else { panic!() };

@@ -101,6 +101,17 @@ pub(in crate::web) async fn who(v: Visit, Query(q): Query<Discord>) -> Answered 
     answer(move || Ok(super::link::who(&v.app, v.bearer.as_deref(), q.discord.as_deref()))).await
 }
 
+/// `{"id"}`.
+#[derive(Deserialize)]
+pub(in crate::web) struct Forget {
+    id: String,
+}
+
+/// `POST /voice/forget`.
+pub(in crate::web) async fn forget(v: Visit, Json(q): Json<Forget>) -> Answered {
+    answer(move || Ok(super::link::forget(&v.app, v.bearer.as_deref(), &q.id))).await
+}
+
 /// `GET /voice/mumble`: the Mumble channels the bot is wanted in; it waits for a change.
 pub(in crate::web) async fn mumble_jobs(v: Visit, Query(q): Query<Since>) -> Answered {
     answer(move || Ok(super::mumble::get_mumble_jobs(&v.app, v.sessions()?, v.bearer.as_deref(), q.since()))).await

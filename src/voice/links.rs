@@ -55,8 +55,20 @@ impl Links {
     pub(crate) fn link(&self, discord: String, steamid: String) {
         let mut known = lock(&self.known);
         known.insert(discord, steamid);
+        self.keep(&known);
+    }
+
+    /// Drops the link of `discord`, if they have one.
+    pub(crate) fn unlink(&self, discord: &str) {
+        let mut known = lock(&self.known);
+        if known.remove(discord).is_some() {
+            self.keep(&known);
+        }
+    }
+
+    fn keep(&self, known: &HashMap<String, String>) {
         if let Some(file) = &self.file
-            && let Err(e) = write_atomic(file, serde_json::json!(*known).to_string().as_bytes())
+            && let Err(e) = write_atomic(file, serde_json::json!(known).to_string().as_bytes())
         {
             fault!("voice links not kept: {e}");
         }
@@ -103,6 +115,8 @@ mod tests {
         assert_eq!(links.steamid("77"), None);
         links.link("77".into(), "[U:1:5]".into());
         assert_eq!(Links::new(Some(&dir), None).steamid("77").as_deref(), Some("[U:1:5]"));
+        links.unlink("77");
+        assert_eq!((links.steamid("77"), Links::new(Some(&dir), None).steamid("77")), (None, None));
     }
 
     #[test]
