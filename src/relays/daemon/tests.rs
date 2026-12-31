@@ -261,6 +261,26 @@ fn a_relay_process_told_to_stop_leaves_nothing_of_rooms_without_tf2_clients() {
     assert!(left.rooms.is_empty() && lock(&rooms).is_empty());
 }
 
+/// It holds room passwords and clients' addresses.
+#[test]
+fn the_handover_file_is_for_its_user_alone_and_an_old_one_goes_at_the_start() {
+    let dir = TempDir::new("stvtf-relay-mode");
+    let file = dir.join("relay.handover");
+    // One half written by a process before, readable by all: not written into.
+    std::fs::write(part_of(&file), b"old").unwrap();
+    std::fs::set_permissions(part_of(&file), Permissions::from_mode(0o644)).unwrap();
+    hand_over(&mut HashMap::new(), &file).unwrap();
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(!part_of(&file).exists());
+    // The next process reads it as the same user, and leaves nothing behind.
+    std::fs::write(part_of(&file), b"old").unwrap();
+    take_over(&Arc::default(), &Relays::new("127.0.0.1", [free_port()]), &file);
+    assert!(!file.exists() && !part_of(&file).exists());
+    // One that cannot be read (a directory in its place, say) is no reason to stop.
+    std::fs::create_dir(&file).unwrap();
+    take_over(&Arc::default(), &Relays::new("127.0.0.1", [free_port()]), &file);
+}
+
 /// The next stv.tf, picking a room up before it knows where the room is, leaves its relay
 /// playing where it is.
 #[test]

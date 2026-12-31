@@ -43,7 +43,7 @@
 use std::collections::HashMap;
 use std::fs::{File, Permissions};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -151,6 +151,11 @@ pub(crate) fn handed_at(socket: &Path) -> PathBuf {
     socket.with_extension("handover")
 }
 
+/// Where the file at `file` is written before it gets that name.
+fn part_of(file: &Path) -> PathBuf {
+    file.with_extension("handover.part")
+}
+
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -175,18 +180,23 @@ fn hand_over(rooms: &mut HashMap<String, Leased>, file: &Path) -> Result<usize> 
         asked.into_iter().filter_map(|t| t.join().ok().flatten()).collect()
     });
     let clients = handed.iter().map(|r| r.clients.clients()).sum();
-    let part = file.with_extension("handover.part");
+    let part = part_of(file);
+    // Made anew, for this user alone: it holds room passwords and clients' addresses.
+    let _ = std::fs::remove_file(&part);
+    let mut out = File::options().write(true).create_new(true).mode(0o600).open(&part)?;
     // `at_ms` is now: each want's age counts from here.
-    std::fs::write(&part, serde_json::to_vec(&Handed { at_ms: now_ms(), rooms: handed })?)?;
+    out.write_all(&serde_json::to_vec(&Handed { at_ms: now_ms(), rooms: handed })?)?;
     std::fs::rename(&part, file)?;
     Ok(clients)
 }
 
 /// Takes in what the process before left in `file`, if it is not too long ago: each room's relay
-/// on its port again, its clients in.
+/// on its port again, its clients in. The file is removed, read or not, and one half written too.
 fn take_over(rooms: &Rooms, relays: &Arc<Relays>, file: &Path) {
-    let Ok(bytes) = std::fs::read(file) else { return };
+    let read = std::fs::read(file);
     let _ = std::fs::remove_file(file);
+    let _ = std::fs::remove_file(part_of(file));
+    let Ok(bytes) = read else { return };
     let handed: Handed = match serde_json::from_slice(&bytes) {
         Ok(h) => h,
         Err(e) => return fault!("the clients handed over do not read: {e}"),
