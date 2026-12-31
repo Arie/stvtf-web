@@ -261,6 +261,86 @@ fn a_relay_process_told_to_stop_leaves_nothing_of_rooms_without_tf2_clients() {
     assert!(left.rooms.is_empty() && lock(&rooms).is_empty());
 }
 
+/// The file is the relays' own, but what is in it is not trusted: whatever it says, the next
+/// process starts, removes it, and takes in only a relay on a port of its own with a password
+/// safe in a console line.
+#[test]
+fn a_handover_file_that_says_anything_is_survived() {
+    let dir = TempDir::new("stvtf-relay-hostile");
+    let file = dir.join("relay.handover");
+    let want = r#"{"demo":"/etc/passwd","tick":4294967295,"age_ms":18446744073709551615,"paused":false,"speed":1e308,"from_start":true,
+        "path":{"id":1,"age_ms":18446744073709551615,"steps":[[1e30,-1e30,0,0,0,0,0]]}}"#;
+    let client = r#"{"addr":"127.0.0.1:9","name":"a\u0000\u001b[2J","challenge":4294967295,"nonce":0,
+        "out_seq":2147483647,"in_seq":-2147483648,"in_reliable":255,"out_reliable":255}"#;
+    let clients = format!(
+        r#"{{"clients":[{client},{client}],"backlog":[{{"bits":"AAAA","nbits":24,"gate":null}}],"map":"","build":"","split_group":-1,
+        "played":{{"demo":"/etc/passwd","tick":-9223372036854775808,"laser":65535,"models":{{"next":65535,"laser":0}},"match_laser":null,
+        "checkpoint":{{"tick":0,"pos":18446744073709551615,"tables":[],"key":{{"bits":"","nbits":0}},"since":[],"first":null,
+        "offset":9223372036854775807,"paused":true,"round":null,"placed":{{"table":255,"at":{{}},"next":65535}}}}}}}}"#
+    );
+    let room = |room: &str, port: u32, password: &str, clients: &str| {
+        format!(r#"{{"room":{},"was":{{"port":{port},"password":{}}},"want":{want},"clients":{clients}}}"#, json!(room), json!(password))
+    };
+    let handed = |at_ms: u64, rooms: &[String]| format!(r#"{{"at_ms":{at_ms},"rooms":[{}]}}"#, rooms.join(","));
+    let bare = r#"{"clients":[],"backlog":[],"map":"","build":""}"#;
+    let long = "r".repeat(1 << 20);
+    let files = |port: u16| {
+        [
+            // A port that is not ours, one past any port, a password that is a console command.
+            handed(now_ms(), &[room("a", 22, "abc123", bare), room("b", u32::from(port), "x\";quit;\"", bare)]),
+            handed(now_ms(), &[room("c", 65536, "abc123", bare)]),
+            // From the future, and with clients and a place in the demo that cannot be.
+            handed(u64::MAX, &[room("ok\n\u{1b}[2J", u32::from(port), "abc123", &clients), room(&long, u32::from(port), "abc123", bare)]),
+            handed(
+                now_ms(),
+                &[room(
+                    "d",
+                    u32::from(port),
+                    "abc123",
+                    r#"{"clients":[],"backlog":[{"bits":"!","nbits":9,"gate":250}],"map":"","build":""}"#,
+                )],
+            ),
+            format!(r#"{{"at_ms":0,"rooms":{}{}}}"#, "[".repeat(10_000), "]".repeat(10_000)),
+            "\u{0}".repeat(100_000),
+            String::new(),
+        ]
+    };
+    // A pool of one port each: a relay not taken in frees its port only once its thread is done.
+    for n in 0..files(0).len() {
+        let port = free_port();
+        let relays = Relays::new("127.0.0.1", [port]);
+        std::fs::write(&file, &files(port)[n]).unwrap();
+        let rooms: Rooms = Arc::default();
+        take_over(&rooms, &relays, &file);
+        assert!(!file.exists(), "file {n} removed");
+        let all = lock(&rooms);
+        assert!(all.values().all(|l| l.relay.was() == Was { port, password: "abc123".into() }), "file {n}");
+        // The one from the future has a relay to take in, once: its port is taken after. So has
+        // the one whose clients do not read: it starts without them, and they retry.
+        assert_eq!(all.len(), usize::from(n == 2 || n == 3), "file {n}");
+    }
+}
+
+/// It holds room passwords and clients' addresses.
+#[test]
+fn the_handover_file_is_for_its_user_alone_and_an_old_one_goes_at_the_start() {
+    let dir = TempDir::new("stvtf-relay-mode");
+    let file = dir.join("relay.handover");
+    // One half written by a process before, readable by all: not written into.
+    std::fs::write(part_of(&file), b"old").unwrap();
+    std::fs::set_permissions(part_of(&file), Permissions::from_mode(0o644)).unwrap();
+    hand_over(&mut HashMap::new(), &file).unwrap();
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(!part_of(&file).exists());
+    // The next process reads it as the same user, and leaves nothing behind.
+    std::fs::write(part_of(&file), b"old").unwrap();
+    take_over(&Arc::default(), &Relays::new("127.0.0.1", [free_port()]), &file);
+    assert!(!file.exists() && !part_of(&file).exists());
+    // One that cannot be read (a directory in its place, say) is no reason to stop.
+    std::fs::create_dir(&file).unwrap();
+    take_over(&Arc::default(), &Relays::new("127.0.0.1", [free_port()]), &file);
+}
+
 /// The next stv.tf, picking a room up before it knows where the room is, leaves its relay
 /// playing where it is.
 #[test]

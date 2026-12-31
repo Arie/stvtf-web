@@ -127,6 +127,8 @@ drifts more than 250 ms.
 A thread decodes the demo as soon as it is opened, following a growing one, and keeps a
 **checkpoint every 2000 ticks** (30 s): the string table changes so far, a full update of the frame
 the next one builds on, the frames since, the file position. Relays on the same demo share them.
+A demo keeps at most 1024 of them (over eight hours of play) and 256 MiB: past that every second
+one is dropped and they are made half as often, so a demo made to need more cannot fill the memory.
 
 When the room's moment is more than 1 s off, the relay jumps: it decodes from the last checkpoint
 before the target without sending, then gives every client:

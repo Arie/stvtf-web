@@ -191,6 +191,8 @@ What the app and the relays say of themselves is on the containers' own logs
 `kamal accessory logs relay -d REGION`), which go with the container at the next deploy, and with
 `--logs` (every region has it) in files too: `/data/logs/web.<date>.log` and
 `/relay/logs/relay.<date>.log`, a new one each day (UTC) and a week of them kept, each line with its time.
+A day's file stops at 256 MiB (its last line says so; stderr and the collector still get the
+rest), so the files of either take at most 1.8 GB.
 `RUST_LOG` says how much is said (default `info`; `RUST_LOG=info,tower_http=debug` adds a line
 for each request).
 They say when a match, a room or a relay starts and ends, who joined a room (by Steam id when
@@ -234,11 +236,13 @@ A room watched only in TF2 survives a deploy too.
 
 Restarting the relays (`bin/relays`) keeps their TF2 clients: told to stop, the relay process
 writes each room's clients to `/relay/relay.handover` (their connections, and all they were sent
-since they signed on), and the next takes them in on the same ports within 25 s. They see a pause
+since they signed on; readable by the relays' user only, as it holds room passwords and clients'
+addresses), and the next takes them in on the same ports within 25 s. They see a pause
 of some seconds and a full update, no reconnect; a room that moved to another demo meanwhile
 signs its clients on again, connected still. A client in its signon or a transfer at that moment
 is told to `retry` (same port and password), as all are when the next process does not come in
-time.
+time. The next process removes the file when it starts, whether or not it takes the clients
+in.
 
 `bin/relays` leaves a region whose relays run that code already, and one whose relays are of a
 version before handovers (their clients would drop): `--now` restarts those too.
