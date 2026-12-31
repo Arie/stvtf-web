@@ -16,10 +16,11 @@ concurrency:
 
 jobs:
   deploy:
+    name: publish examples/
     runs-on: ubuntu-latest
     permissions:
-      pages: write
-      id-token: write
+      pages: write # publishing the site
+      id-token: write # deploy-pages proves with it that this workflow sent the site
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

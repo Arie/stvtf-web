@@ -34,7 +34,7 @@ const TASKS = {
     cmd: "shellcheck bin/build bin/deploy bin/relays bin/relay-swap .githooks/pre-commit script/test",
   },
   actionlint: { section: "checks", cmd: "actionlint" },
-  zizmor: { section: "checks", cmd: "zizmor --offline --quiet .github/workflows" },
+  zizmor: { section: "checks", cmd: "zizmor --offline --quiet .github" },
   hadolint: { section: "checks", cmd: "hadolint Dockerfile" },
   sizes: { section: "checks", cmd: "node script/sizes.mjs", fix: "node script/sizes.mjs --lower" },
   // Dependencies in Cargo.toml that no code uses.
