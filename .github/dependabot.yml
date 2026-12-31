@@ -1,11 +1,15 @@
 # Cargo dependencies are not covered: Dependabot cannot resolve the `../stvtf`
 # path dependency. cargo-deny in CI reports advisories for them instead.
+# cooldown: a release is taken once it is a week old, so one that is pulled back or turns out
+# to be malicious has had time to be found. Security updates do not wait.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
@@ -14,6 +18,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       dev-tools:
         patterns: ["*"]
@@ -23,3 +29,5 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
