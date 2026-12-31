@@ -24,6 +24,8 @@ env:
   # The stvtf commit Cargo.lock was made against: the builds are --locked, so another commit's
   # dependencies would fail them. Bumped with Cargo.lock (docs/development.md, Checks).
   STVTF_REV: e3ffc6063bd5d8cff0e308bc91eba5d403d43081
+  # mise installs only what mise.lock lists, by checksum.
+  MISE_LOCKED: "1"
 
 # Each job runs its checks through script/test, which runs them all locally.
 # Cargo.toml depends on stvtf as `../stvtf`, so both repositories are checked out
@@ -31,6 +33,7 @@ env:
 # checkout keeps its credentials: the build runs every dependency's build script, which could
 # read them.
 # Actions are pinned by commit; Dependabot bumps the SHA and the version comment together.
+# Node and the linters come from mise (.github/actions/setup-mise), Rust from rustup.
 defaults:
   run:
     working-directory: stvtf-web
@@ -56,28 +59,24 @@ jobs:
         with:
           path: stvtf-web
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./stvtf-web/.github/actions/setup-mise
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: stvtf-web/package-lock.json
+          tools: node
       - run: npm ci --ignore-scripts
       - run: script/test -v -t eslint,prettier,tsc,page-tests
 
-  # The linters mise.toml pins (shell scripts, workflows, the Dockerfile) and the file size check.
+  # The linters mise.toml pins (shell scripts, workflows, the Dockerfile), the file size check,
+  # and mise.lock against mise.toml.
   lint:
-    name: shellcheck, actionlint, zizmor and hadolint
+    name: shellcheck, actionlint, zizmor, hadolint and mise.lock
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: stvtf-web
           persist-credentials: false
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
-        with:
-          working_directory: stvtf-web
-          # Pinned: left to pick, mise-action once took a release whose download answered 504.
-          version: 2026.12.5
+      - uses: ./stvtf-web/.github/actions/setup-mise
+      - run: mise run lock-check
       - run: script/test -v -t shellcheck,actionlint,zizmor,hadolint,sizes
 
   clippy:
@@ -149,11 +148,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: stvtf-web
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./stvtf-web/.github/actions/setup-mise
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: stvtf-web/package-lock.json
+          tools: node
       - run: npm ci --ignore-scripts
       - run: npx playwright-core install --with-deps --only-shell chromium
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -183,7 +180,7 @@ jobs:
           path: stvtf
           persist-credentials: false
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+      - uses: ./stvtf-web/.github/actions/setup-mise
         with:
-          tool: cargo-deny
+          tools: cargo-deny
       - run: script/test -v -t cargo-deny
