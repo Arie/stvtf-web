@@ -54,8 +54,8 @@ fn main() -> Result<()> {
     let matches = matches(&options, keys.as_ref(), &STOP)?;
     let store = if let Matches::Many(sessions) = &matches { sessions.store.clone() } else { None };
     let relays = start::relays(&options, store.is_some())?;
-    let voice_key = options.voice_key.clone();
-    let voice_who = who_is_who(&options, keys.as_ref(), voice_key.as_deref());
+    let voice_keys = start::voice_keys(&options);
+    let voice_who = who_is_who(&options, keys.as_ref(), &voice_keys);
     let app = Arc::new(App {
         matches,
         linger: options.linger,
@@ -66,7 +66,7 @@ fn main() -> Result<()> {
         overviews: Mutex::new(()),
         base: options.base_path.clone(),
         leagues: start::leagues(&options, keys.as_ref()),
-        cameras: start::cameras(&options, voice_key.as_deref()),
+        cameras: start::cameras(&options, &voice_keys),
         // No site's key: one made up now seals the cookie of whoever has the organiser's.
         keys: if admin_key.is_some() { Some(Arc::new(web::token::Keys::random())) } else { keys },
         admin_key,
@@ -77,7 +77,7 @@ fn main() -> Result<()> {
         ending: tokio_util::sync::CancellationToken::new(),
         rooms: rooms::registry::Rooms::new(store, relays).with_maps(options.cache.clone()).with_budgets(&options),
         voice: voice::VoiceSetup {
-            key: voice_key.clone(),
+            keys: voice_keys,
             links: voice::links::Links::new(options.sessions.as_deref(), options.discord.clone()),
             bot: options.voice_bot.clone(),
             mumble_changes: voice::mumble::Changes::default(),

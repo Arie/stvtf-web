@@ -65,7 +65,7 @@ localhost); the overlay has none. Where it cannot play (Firefox on Android has n
 the button says so when clicked.
 
 Voice from outside the match (a team's Discord, through the voice bot): `POST /w/<id>/voice` with
-`Authorization: Bearer <STVTF_VOICE_KEY>` and `{"invite": "<the match's>", "steamid": "[U:1:N]",
+`Authorization: Bearer <the bot's key: STVTF_BOT_KEY, or STVTF_VOICE_KEY>` and `{"invite": "<the match's>", "steamid": "[U:1:N]",
 "frames": ["<base64 Opus>", …], "delay": <seconds>}` (up to 32 frames of 20 ms; `delay` is how far
 the stream is behind the game where it was said, 90 unless said, 300 at most: each post its own,
 so a team's channel and others can feed one match). It is held until the stream reaches the tick
@@ -123,7 +123,7 @@ last is a guess, shown as one until confirmed.
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET <page>voice-invite`  | `{"invite", "bot"}`: the match's invite, and where the bot is added to a Discord server (`STVTF_VOICE_BOT`)                                                                                                                                                                                                                                                                |
 | `GET <page>voice-comms`   | `{"discord": {"status", "state"} or null, "mumble": [{"id", "host", "port", "channel", "delay", "status", "state"}]}`: each Mumble channel the bot is wanted in (at most four). `state`: where the bot is, `connecting`, `in`, `failed` or `left`. It is in a channel only while it keeps saying so: 45 s without, a Mumble channel is `connecting` and a Discord one gone |
-| `POST <page>voice-mumble` | `{"host", "port", "password", "channel", "delay"}` asks the bot into one more channel (each team's, on one server or several; no password: the one given for that server); with the `id` of one it is in, moves that; `{"leave": true}` takes it out of all, with an `id` out of that one                                                                                  |
+| `POST <page>voice-mumble` | `{"host", "port", "password", "channel", "delay"}` asks the bot into one more channel (each team's, on one server or several; no password: the one given for that server); with the `id` of one it is in, moves that; `{"leave": true}` takes it out of all, with an `id` out of that one; asked too often (running.md, Limits per person), `429 Slow down` |
 | `GET <page>voices`        | everyone in the channel or heard: `id` (who they are there), `name`, `steamid` (whom they are put on), `linked` (their own Discord link), `heard`, `confirmed`                                                                                                                                                                                                             |
 | `POST <page>voice-match`  | `{"discord", "player": <id>}`, `{"discord", "steamid": "<any form>"}`, or `{"discord"}` alone for nobody                                                                                                                                                                                                                                                                   |
 

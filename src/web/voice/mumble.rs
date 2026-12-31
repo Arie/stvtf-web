@@ -3,21 +3,26 @@
 //! several); with the `id` of a channel the bot is in, that one is moved. Without a password, the
 //! one given before for the server is used. `{"leave": true}` sends the bot away from all
 //! channels, or with an `id` from that one. Only for whoever has a say in the match's voice
-//! (`incoming::has_say`). The bot asks for all that is wanted (`GET /voice/mumble`, with its key),
+//! (`incoming::has_say`), and not too often: each asking makes the bot connect to a server, so
+//! a match has a share of them (`voice::mumble::Asks`) and so has an address (`throttle`). The bot asks for all that is wanted (`GET /voice/mumble`, with its key),
 //! and says how each goes to `who` (`voice-status`).
 
+use std::net::IpAddr;
+use std::time::Duration;
+
 use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
-use super::incoming::{has_say, is_key};
+use super::incoming::{has_say, not_the_bot};
 use crate::app::App;
 use crate::matches::sessions::{Session, Sessions};
 use crate::sync::lock;
 use crate::voice::ChannelState;
 use crate::voice::feed::{DEFAULT_DELAY, MAX_DELAY};
 use crate::voice::mumble::{DEFAULT_PORT, MumbleJob, is_host, place};
+use crate::web::throttle::Kind;
 use crate::web::visitor::Who;
 
 /// The longest a channel's name, a password or a status is, in characters.
@@ -44,9 +49,16 @@ pub(in crate::web) struct Ask {
     id: Option<u32>,
 }
 
-/// `POST /w/<id>/voice-mumble`.
-pub(in crate::web) fn post_mumble(app: &App, m: Option<&Session>, ask: Ask, who: &Who) -> Response {
-    let Some(m) = m.filter(|m| m.is_live() && app.voice.key.is_some()) else {
+/// Why the bot is not asked.
+enum No {
+    Invalid(&'static str),
+    /// Asked too often: how long until it may be again.
+    TooOften(Duration),
+}
+
+/// `POST /w/<id>/voice-mumble`, from `client`.
+pub(in crate::web) fn post_mumble(app: &App, m: Option<&Session>, ask: Ask, who: &Who, client: IpAddr) -> Response {
+    let Some(m) = m.filter(|m| m.is_live() && app.voice.keys.on()) else {
         return (StatusCode::NOT_FOUND, "No voice here").into_response();
     };
     if !has_say(app, m, who) {
@@ -58,8 +70,13 @@ pub(in crate::web) fn post_mumble(app: &App, m: Option<&Session>, ask: Ask, who:
         return StatusCode::NO_CONTENT.into_response();
     }
     // `want` decides under the match's lock; the answer is made once that is released.
-    if let Err(why) = want(app, m, ask) {
-        return (StatusCode::BAD_REQUEST, why).into_response();
+    match want(app, m, ask, client) {
+        Ok(()) => {}
+        Err(No::Invalid(why)) => return (StatusCode::BAD_REQUEST, why).into_response(),
+        Err(No::TooOften(wait)) => {
+            let after = [(header::RETRY_AFTER, (wait.as_secs() + 1).to_string())];
+            return (StatusCode::TOO_MANY_REQUESTS, after, "Slow down").into_response();
+        }
     }
     app.voice.mumble_changes.changed();
     StatusCode::NO_CONTENT.into_response()
@@ -87,7 +104,7 @@ fn drop_roster(m: &Session, job: &MumbleJob) {
 
 /// Wants the bot in the channel `ask` names, for match `m`: in place of the one with its `id`,
 /// else of the one for that channel already, else as one more. The error says why not.
-fn want(app: &App, m: &Session, ask: Ask) -> Result<(), &'static str> {
+fn want(app: &App, m: &Session, ask: Ask, client: IpAddr) -> Result<(), No> {
     let (port, delay) = (ask.port.unwrap_or(DEFAULT_PORT), ask.delay.unwrap_or(DEFAULT_DELAY));
     let channel = ask.channel.trim();
     let fits = |t: &str| t.chars().count() <= MAX_TEXT && !t.chars().any(char::is_control);
@@ -101,8 +118,9 @@ fn want(app: &App, m: &Session, ask: Ask) -> Result<(), &'static str> {
     let password = ask.password.or(before).unwrap_or_default();
     let bad = !is_host(&ask.host, app.voice.mumble_anywhere) || port == 0 || channel.is_empty() || !fits(channel) || !fits(&password);
     if bad || !(0.0..=MAX_DELAY).contains(&delay) || (ask.id.is_some() && at.is_none()) {
-        return Err("Invalid server, channel or delay");
+        return Err(No::Invalid("Invalid server, channel or delay"));
     }
+    m.comms.mumble_asks.take().and_then(|()| app.throttle.take(Kind::Mumble, client)).map_err(No::TooOften)?;
     let job = MumbleJob {
         host: ask.host,
         port,
@@ -117,7 +135,7 @@ fn want(app: &App, m: &Session, ask: Ask) -> Result<(), &'static str> {
         said: None,
     };
     if !place(&mut wanted, at, job, &|j| drop_roster(m, j)) {
-        return Err("Too many channels");
+        return Err(No::Invalid("Too many channels"));
     }
     Ok(())
 }
@@ -126,9 +144,8 @@ fn want(app: &App, m: &Session, ask: Ask) -> Result<(), &'static str> {
 /// post its voice, and the `version` of that. Asked with `?since=<version>` it waits (a while)
 /// until something changed since.
 pub(in crate::web) fn get_mumble_jobs(app: &App, sessions: &Sessions, bearer: Option<&str>, since: Option<u64>) -> Response {
-    let Some(key) = &app.voice.key else { return StatusCode::NOT_FOUND.into_response() };
-    if !is_key(key, bearer) {
-        return StatusCode::UNAUTHORIZED.into_response();
+    if let Some(no) = not_the_bot(app, bearer) {
+        return no;
     }
     let version = app.voice.mumble_changes.wait(since);
     let jobs: Vec<serde_json::Value> = sessions

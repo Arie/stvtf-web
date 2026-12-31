@@ -119,8 +119,9 @@ pub(crate) struct MatchComms {
     /// What a Discord channel's voice comes in with: given to whoever started the match, and to
     /// the site's streamers, to pass on with the bot's command.
     pub(crate) invite: OnceLock<String>,
-    /// The Mumble channels the voice bot is wanted in for it.
+    /// The Mumble channels the voice bot is wanted in for it, and how often it may be asked.
     pub(crate) mumble: Mutex<Vec<MumbleJob>>,
+    pub(crate) mumble_asks: super::mumble::Asks,
     /// How it goes in each Discord channel the voice bot is in for it, and when it last said.
     pub(crate) discord: Mutex<BTreeMap<String, DiscordGoing>>,
 }
@@ -128,8 +129,9 @@ pub(crate) struct MatchComms {
 /// What the server's voice comms are set up with.
 #[derive(Default)]
 pub(crate) struct VoiceSetup {
-    /// The key the voice bot posts with (`STVTF_VOICE_KEY`); without it no voice is taken in.
-    pub(crate) key: Option<String>,
+    /// The keys the voice bot and the other regions come with; without the bot's no voice is
+    /// taken in.
+    pub(crate) keys: super::keys::VoiceKeys,
     /// Discord users and the Steam accounts linked to them, for voice from Discord.
     pub(crate) links: super::links::Links,
     /// Where the voice bot is added to a Discord server (`STVTF_VOICE_BOT`), for the invite.

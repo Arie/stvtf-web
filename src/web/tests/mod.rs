@@ -8,6 +8,7 @@ mod room_pages;
 mod streams;
 mod uploads;
 mod voice;
+mod voice_keys;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, TcpStream};

@@ -1,8 +1,8 @@
 //! Rate limits per client address (see [`super::client::client_of`]) on what costs the server:
 //! opening matches (each connects to a server) and downloading their demos, uploads, posts to
-//! rooms, asking the leagues about a room's players, and reports of page faults. They are
-//! generous: at a LAN many people share one address, as many as `--people-per-address` says.
-//! This machine has no limit, unless a proxy is in front.
+//! rooms, asking the leagues about a room's players, reports of page faults, and asking the
+//! voice bot into a Mumble channel. They are generous: at a LAN many people share one address, as
+//! many as `--people-per-address` says. This machine has no limit, unless a proxy is in front.
 
 use std::net::IpAddr;
 use std::num::NonZeroU32;
@@ -30,6 +30,8 @@ pub(super) enum Kind {
     Leagues,
     /// What a page reports went wrong in it.
     Fault,
+    /// Asking the voice bot into a Mumble channel: each makes it connect to a server.
+    Mumble,
 }
 
 /// One person's share of each, a minute and at once: `--people-per-address` times this is an
@@ -44,13 +46,15 @@ const ROOM_LEAGUES: (u32, u32) = (6, 6);
 /// An address's reports of page faults, however many people it is: under what is taken from all
 /// addresses together (`report`), so one cannot use that up.
 const FAULT: (u32, u32) = (10, 10);
+/// An address's, however many people it is: few have a say in a match's voice.
+const MUMBLE: (u32, u32) = (6, 6);
 
 /// The limits, or none (`--people-per-address 0`, and in tests).
 #[derive(Default)]
 pub(crate) struct Throttle(Option<Limiters>);
 
 struct Limiters {
-    by_address: [DefaultKeyedRateLimiter<IpAddr>; 5],
+    by_address: [DefaultKeyedRateLimiter<IpAddr>; 6],
     leagues_by_room: DefaultKeyedRateLimiter<String>,
 }
 
@@ -66,7 +70,7 @@ impl Throttle {
         let of = |share, times| Some(RateLimiter::keyed(quota(share, times)?));
         let once = people.min(1);
         Throttle((|| {
-            let by_address = [of(OPEN, people)?, of(UPLOAD, people)?, of(ROOM, people)?, of(LEAGUES, people)?, of(FAULT, once)?];
+            let by_address = [of(OPEN, people)?, of(UPLOAD, people)?, of(ROOM, people)?, of(LEAGUES, people)?, of(FAULT, once)?, of(MUMBLE, once)?];
             Some(Limiters { by_address, leagues_by_room: RateLimiter::keyed(quota(ROOM_LEAGUES, once)?) })
         })())
     }
@@ -77,7 +81,7 @@ impl Throttle {
     }
 
     /// Whether `client` may do one more of `kind`, else how long until it may.
-    fn take(&self, kind: Kind, client: IpAddr) -> Result<(), Duration> {
+    pub(super) fn take(&self, kind: Kind, client: IpAddr) -> Result<(), Duration> {
         let Some(limiters) = &self.0 else { return Ok(()) };
         if client.to_canonical().is_loopback() {
             return Ok(());

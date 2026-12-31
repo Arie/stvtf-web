@@ -8,7 +8,6 @@ use axum::response::{IntoResponse, Response};
 
 use super::answer::{Answered, done};
 use super::asked::{Visit, answer};
-use super::voice::is_key;
 use crate::app::is_name;
 use crate::cameras::Change;
 
@@ -18,9 +17,9 @@ pub(super) struct Since {
     since: u64,
 }
 
-/// Whether the request carries the bot's key, as one from another stv.tf does.
+/// Whether the request carries the regions' key, as one from another stv.tf does.
 fn keyed(v: &Visit) -> bool {
-    v.app.voice.key.as_deref().is_some_and(|key| is_key(key, v.bearer.as_deref()))
+    v.app.voice.keys.is_peer(v.bearer.as_deref())
 }
 
 /// `GET /cameras/<map>`: the map's cameras, for anyone.

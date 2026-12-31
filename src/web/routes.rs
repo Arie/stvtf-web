@@ -290,7 +290,7 @@ struct AdminKey {
 async fn admin(v: Visit, Form(form): Form<AdminKey>) -> Answered {
     answer(move || {
         let (Some(keys), Some(key)) = (&v.app.keys, &v.app.admin_key) else { return Ok(StatusCode::NOT_FOUND.into_response()) };
-        if !voice::is_key(key, Some(&form.key)) {
+        if !crate::voice::keys::is_key(key, Some(&form.key)) {
             return Ok(pages::with(StatusCode::FORBIDDEN, landing(&v, v.sessions()?, "Wrong key")));
         }
         let organiser = token::User { uid: "organiser".into(), name: "Organiser".into(), streamer: true };

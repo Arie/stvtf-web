@@ -10,7 +10,7 @@ fn keyed_app() -> (TestApp, TempDir) {
     let mut app = app(Matches::Many(sessions));
     app.keys = Some(Arc::new(token::Keys::random()));
     app.admin_key = Some("event key".into());
-    app.voice.key = Some("k".into());
+    app.voice.keys.shared = Some("k".into());
     (app, dir)
 }
 

@@ -187,7 +187,7 @@ looks at. In a room, the Cameras layer (behind ⚙) shows them as markers on the
   latest changed, listed as from there; the first change made keeps them under its own name.
 - One stv.tf holds them for all regions, the one that holds who is who
   ([deploy](deploy.md#voice-from-discord)): the others pass each change on to it and ask it
-  every half minute what changed, with the bot's key (`GET /cameras?since=<version>`).
+  every half minute what changed, with the regions' key (`GET /cameras?since=<version>`).
 
 | | |
 |---|---|
