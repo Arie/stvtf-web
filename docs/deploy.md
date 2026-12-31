@@ -128,6 +128,8 @@ What the app and the relays say of themselves is on the containers' own logs
 `kamal accessory logs relay -d REGION`), which go with the container at the next deploy, and with
 `--logs` (every region has it) in files too: `/data/logs/web.<date>.log` and
 `/relay/logs/relay.<date>.log`, a new one each day (UTC) and a week of them kept, each line with its time.
+A day's file stops at 256 MiB (its last line says so; stderr and the collector still get the
+rest), so the files of either take at most 1.8 GB.
 `RUST_LOG` says how much is said (default `info`; `RUST_LOG=info,tower_http=debug` adds a line
 for each request).
 They say when a match, a room or a relay starts and ends, who joined a room (by Steam id when
