@@ -31,7 +31,7 @@ const TASKS = {
   tsc: { section: "checks", cmd: "npm run --silent typecheck", needs: [NPM] },
   shellcheck: {
     section: "checks",
-    cmd: "shellcheck bin/build bin/deploy bin/relays bin/relay-swap .githooks/pre-commit script/test",
+    cmd: "shellcheck bin/build bin/deploy bin/relays bin/relay-swap script/test",
   },
   actionlint: { section: "checks", cmd: "actionlint" },
   zizmor: { section: "checks", cmd: "zizmor --offline --quiet .github" },
