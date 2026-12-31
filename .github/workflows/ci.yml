@@ -185,6 +185,46 @@ jobs:
           tools: cargo-deny aqua:bnjbvr/cargo-machete node
       - run: script/test -v -t cargo-deny,cargo-machete,npm-audit
 
+  # Dependabot cannot update the crates (.github/dependabot.yml), so the weekly run lists what
+  # `cargo update` would change, in the run's summary. It reports and never fails: cargo-deny
+  # fails for an advisory or a yanked version, and an update is made by hand, since Cargo.lock
+  # lists stvtf's dependencies too.
+  outdated:
+    name: crates with a newer release (report)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: stvtf-web
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Arie/stvtf
+          ref: ${{ env.STVTF_REV }}
+          path: stvtf
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: List what cargo update would change
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          cargo update --dry-run --verbose 2> updates.txt || { cat updates.txt; exit 1; }
+          # "Updating name v1 -> v2" is an update Cargo.toml allows; "Unchanged name v1
+          # (available: v2)" is a newer release it does not allow.
+          grep -E '^ +Updating .+ -> ' updates.txt | sed -E 's/^ +Updating //' > compatible.txt || true
+          grep -E '^ +Unchanged .+ \(available: ' updates.txt | sed -E 's/^ +Unchanged //' | sort -u > held.txt || true
+          {
+            echo "### $(wc -l < compatible.txt) updates \`cargo update\` would make"
+            echo
+            sed 's/^/- /' compatible.txt
+            echo
+            echo "### $(wc -l < held.txt) crates with a newer release Cargo.toml does not allow"
+            echo
+            sed 's/^/- /' held.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Crates with a newer release::cargo update would make $(wc -l < compatible.txt) updates; $(wc -l < held.txt) crates have a newer release Cargo.toml does not allow. The list is in the run's summary."
+
   # The image as a deploy builds it, scanned for known vulnerabilities in its Debian packages
   # and the binary's crates. Nothing is pushed. The weekly run is the one that tells of a fix
   # that came out since the last push: a failure there means the image wants building again,

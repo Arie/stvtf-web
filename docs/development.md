@@ -42,6 +42,10 @@ CI (`.github/workflows/ci.yml`) runs `script/test` on every push to `main`, ever
 and weekly for advisories and fixes in the image's packages. It checks out `Arie/stvtf` beside
 this repository for the `../stvtf` dependency. stvtf is public, so that checkout needs no key.
 
+Dependabot cannot update the crates, because of the `../stvtf` path. The weekly run lists in its
+summary what `cargo update` would change, and the crates with a newer release that `Cargo.toml`
+does not allow. It only reports; cargo-deny fails for an advisory.
+
 CI builds against one stvtf commit, `STVTF_REV` in `ci.yml`, not stvtf's latest: `Cargo.lock`
 here lists stvtf's dependencies, so a newer stvtf with other dependencies would fail every build.
 To move to a newer stvtf, push it, then in one commit here:
