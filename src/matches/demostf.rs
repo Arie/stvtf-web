@@ -15,7 +15,7 @@ use serde::Deserialize;
 use stvtf::Line;
 use stvtf::output::{Stamped, Status, Voice};
 
-use crate::app::is_name;
+use crate::asking::{Downloads, https_host};
 use crate::matches::hub::{SharedHub, publish};
 use crate::matches::packed;
 use crate::matches::replay::play_lines;
@@ -37,6 +37,8 @@ const SAID_EVERY: Duration = Duration::from_millis(500);
 /// How long demos.tf gets to connect, and to send the next part of an answer, before we give up.
 const CONNECT_FOR: Duration = Duration::from_secs(30);
 const STALLED_FOR: Duration = Duration::from_secs(60);
+/// How long a download may take in all: the biggest demo there may be, at 600 kB a second.
+const DOWNLOAD_WITHIN: Duration = Duration::from_mins(30);
 
 /// Where a demo's files are kept from one play to the next.
 pub(crate) struct DemoFiles {
@@ -55,28 +57,25 @@ struct Info {
     url: String,
 }
 
-/// The HTTP agent for demos.tf: it gives up once an answer stalls for `stalled`.
-fn agent(stalled: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_connect(Some(CONNECT_FOR)).timeout_per_read(Some(stalled)).build().into()
+/// Whether `url` is on one of demos.tf's own hosts, over https.
+fn on_demostf(url: &str) -> bool {
+    https_host(url).is_some_and(|host| host == "demos.tf" || host.ends_with(".demos.tf"))
 }
 
-fn demo_url(agent: &ureq::Agent, id: u64) -> Result<String> {
+fn demo_url(agent: &Downloads, id: u64) -> Result<String> {
     demo_url_from(agent, API, id)
 }
 
-fn demo_url_from(agent: &ureq::Agent, api: &str, id: u64) -> Result<String> {
-    let body =
-        agent.get(format!("{api}{id}")).call().with_context(|| format!("demos.tf has no demo {id}"))?.into_body().read_to_string()?;
+fn demo_url_from(agent: &Downloads, api: &str, id: u64) -> Result<String> {
+    let body = agent.get(&format!("{api}{id}")).with_context(|| format!("demos.tf has no demo {id}"))?.into_body().read_to_string()?;
     file_url(id, &body)
 }
 
 /// Where demos.tf's answer `body` says demo `id` is. It must be on one of demos.tf's own hosts, so
-/// that an answer cannot make us fetch from anywhere else.
+/// that an answer cannot make us fetch from anywhere else (nor can a redirect: see [`Downloads`]).
 fn file_url(id: u64, body: &str) -> Result<String> {
     let info: Info = serde_json::from_str(body).with_context(|| format!("cannot read demos.tf's answer about demo {id}"))?;
-    let host = info.url.strip_prefix("https://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
-    // Only a plain name: anything else (`?`, `#`, `@`, a port) can put the real host elsewhere.
-    if !is_name(host, b".-") || (host != "demos.tf" && !host.ends_with(".demos.tf")) {
+    if !on_demostf(&info.url) {
         bail!("demos.tf keeps demo {id} somewhere else: {}", info.url);
     }
     Ok(info.url)
@@ -125,7 +124,7 @@ fn fetch(
     if stop.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    let agent = agent(STALLED_FOR);
+    let agent = Downloads::new(CONNECT_FOR, STALLED_FOR, DOWNLOAD_WITHIN, on_demostf);
     // A made demo is made again unless its decoded output is kept: a kept demo file alone lacks
     // the extra voice lines.
     if made.is_some()
@@ -244,7 +243,7 @@ fn keep_decoded(id: u64, output: Result<Vec<u8>>, kept: Option<(&DemoFiles, &Pat
 /// far it is where the server says how much there is. Whether all of it came: not when told to
 /// `stop`.
 fn download(
-    agent: &ureq::Agent,
+    agent: &Downloads,
     url: &str,
     id: u64,
     limit: u64,
@@ -252,7 +251,7 @@ fn download(
     stop: &AtomicBool,
     said: &mut dyn FnMut(Option<u8>),
 ) -> Result<bool> {
-    let answer = agent.get(url).call().with_context(|| format!("cannot download demo {id}"))?;
+    let answer = agent.get(url).with_context(|| format!("cannot download demo {id}"))?;
     let length = answer.headers().get("content-length").and_then(|l| l.to_str().ok());
     let all = length.and_then(|l| l.parse::<u64>().ok()).filter(|l| *l > 0);
     let (mut from, mut chunk, mut got, mut told) = (answer.into_body().into_reader(), vec![0; 64 << 10], 0u64, None::<Instant>);
@@ -362,6 +361,11 @@ fn tell_pages(hub: &SharedHub, played: &Result<()>, stop: &AtomicBool) {
 mod tests {
     use super::*;
     use crate::testing::web_server;
+
+    /// Downloads from a test's own server, giving up once an answer stalls for `stalled`.
+    fn agent(stalled: Duration) -> Downloads {
+        Downloads::new(CONNECT_FOR, stalled, DOWNLOAD_WITHIN, |_| true)
+    }
 
     #[test]
     fn demos_are_fetched_only_from_demos_tf() {

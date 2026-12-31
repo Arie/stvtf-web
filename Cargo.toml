@@ -16,6 +16,8 @@ lzma-rs = "0.3"
 ureq = "3.6"
 aes-gcm = "0.11"
 base64 = "0.23"
+# An uploaded demo's id is from its SHA-256.
+sha2 = { version = "0.11", default-features = false }
 # zlib-rs: faster than the default backend at gzipping a demo's lines (its output is about a sixth larger).
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # A demo recording's index on disk: unlike JSON, it gives back the very floats it was given.
@@ -26,7 +28,7 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2
 governor = { version = "0.10.4", default-features = false, features = ["std"] }
 sentry = { version = "0.49.5", default-features = false, features = ["backtrace", "contexts", "panic", "ureq", "rustls", "tower-axum-matched-path"] }
 axum = { version = "0.8.9", default-features = false, features = ["form", "http1", "json", "query", "tokio"] }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "sync", "time", "macros"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "sync", "time", "macros", "fs", "io-util"] }
 tower-http = { version = "0.7.1", features = ["set-header", "limit", "cors", "timeout", "csrf", "fs", "compression-gzip", "compression-br", "trace"] }
 tokio-stream = "0.1.19"
 tokio-util = "0.7.18"

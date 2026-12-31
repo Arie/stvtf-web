@@ -361,7 +361,7 @@ pub(super) fn build_comms_demo(dir: &Path, id: &str, file: &str, who: &WhoIsWho)
     }
     DEMOS.once(&format!("{id}/{file}"), || {
         let built = crate::matches::live_demos::build(dir, id, file, &|key| who.account_now(key)).ok()?;
-        Some(CommsDemo { name: built.name, bytes: built.demo })
+        Some(CommsDemo { name: built.name, bytes: built.demo.into() })
     })
 }
 
@@ -381,5 +381,6 @@ fn comms_demo(app: &App, sessions: &Sessions, mark: Option<&str>, id: &str, file
     let marked =
         |m: &str| Cookie::build(("built", m.to_string())).path("/").max_age(cookie::time::Duration::seconds(60)).same_site(SameSite::Lax);
     let jar = mark.map_or_else(CookieJar::new, |m| CookieJar::new().add(marked(m)));
+    // The demo is not copied: the answer shares it.
     (jar, headers, built.bytes.clone()).into_response()
 }

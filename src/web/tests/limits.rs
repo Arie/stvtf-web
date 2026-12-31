@@ -33,6 +33,9 @@ fn an_address_over_its_share_is_answered_429_and_others_are_not() {
     assert!(refused.starts_with("HTTP/1.1 429") && refused.contains("Retry-After: ") && refused.ends_with("Slow down"), "{refused}");
     // Its body is not read: the client is told the connection closes, so it does not reuse it.
     assert!(refused.to_ascii_lowercase().contains("connection: close"), "{refused}");
+    // A demo with its comms is built for a download: that counts as opening.
+    let demo = request_to(&app, b"GET /w/demo/demos/x.dem HTTP/1.1\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n").1;
+    assert!(demo.starts_with("HTTP/1.1 429"), "{demo}");
     // Each kind on its own, and only on what costs: a page is not held back.
     assert_ne!(post_from(&app, "/upload", "203.0.113.9"), "HTTP/1.1 429 Too Many Requests");
     let page = request_to(&app, b"GET /w/demo/room HTTP/1.1\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n").1;
@@ -51,6 +54,8 @@ fn uploads_and_room_posts_have_shares_of_their_own() {
     // 20 a second come back: a slow machine takes some more.
     assert!((100..1000).contains(&taken(&app, "/r/abc/view", "203.0.113.9", 1000)));
     assert!(taken(&app, "/r/abc/camera", "203.0.113.9", 1000) < 1000);
+    // Asking the leagues has a small share of its own.
+    assert_eq!(taken(&app, "/r/abc/leagues", "203.0.113.10", 20), 4);
     // The voice bot's posts are not a room's.
     assert_ne!(post_from(&app, "/r/abc/voice", "203.0.113.9"), "HTTP/1.1 429 Too Many Requests");
 }
@@ -61,6 +66,13 @@ fn a_lan_behind_one_address_gets_the_share_of_as_many_people() {
     assert_eq!(taken(&app, "/w/demo/room", "203.0.113.9", 40), 30);
     let (app, _dir) = limited_app(0);
     assert_eq!(taken(&app, "/w/demo/room", "203.0.113.9", 40), 40, "0: no limits");
+}
+
+#[test]
+fn an_address_reports_fewer_page_faults_than_are_taken_of_all_however_many_people_it_is() {
+    let (app, _dir) = limited_app(16);
+    assert_eq!(taken(&app, "/fault", "203.0.113.9", 40), 10);
+    assert_eq!(post_from(&app, "/fault", "203.0.113.10"), "HTTP/1.1 204 No Content", "another's are still taken");
 }
 
 #[test]

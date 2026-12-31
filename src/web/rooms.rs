@@ -18,11 +18,12 @@ use super::visitor::{Who, origin};
 use super::{Answered, Early, pages};
 use crate::app::App;
 use crate::cameras::Change;
-use crate::leagues::{Asked, MAX_PLAYERS};
+use crate::leagues::{Asked, MAX_PLAYERS, of_match};
 use crate::matches::sessions::{Session, Sessions, logged};
 use crate::rooms::room::{
     ArcDraw, CircleDraw, Control, Draw, LightDraw, MapChoice, Names, NoteDraw, Room, ScoreEdit, SpotPost, StartAt, ViewPost,
 };
+use crate::sync::lock;
 
 /// The new room's page, for the browser that opened it.
 pub(super) fn opened(app: &App, id: &str, cookie: Option<&str>) -> Response {
@@ -241,11 +242,16 @@ pub(super) struct Players {
 /// `POST /r/<id>/leagues`: how the leagues know `players`, for an admin to name them by.
 pub(super) async fn leagues(v: Visit, Path(at): Path<RoomAt>, Json(p): Json<Players>) -> Answered {
     answer(move || {
-        changing(&v, &at.id, true)?;
+        let room = changing(&v, &at.id, true)?;
         if p.players.len() > MAX_PLAYERS {
             return Ok((StatusCode::BAD_REQUEST, format!("At most {MAX_PLAYERS} players.")).into_response());
         }
-        Ok(Json(serde_json::json!({ "leagues": v.app.leagues.look_up(&p.players) })).into_response())
+        if !v.app.throttle.leagues_of(&at.id) {
+            return Ok((StatusCode::TOO_MANY_REQUESTS, "Slow down").into_response());
+        }
+        // Only who plays in the room's match: the sites are asked about nobody else.
+        let playing: Vec<String> = lock(&room.hub).players().into_iter().map(|p| p.steamid).collect();
+        Ok(Json(serde_json::json!({ "leagues": v.app.leagues.look_up(&of_match(p.players, &playing)) })).into_response())
     })
     .await
 }

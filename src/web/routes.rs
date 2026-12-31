@@ -54,7 +54,7 @@ fn of_match(router: Routes, app: &Shared, at: &str, [next, after]: [&str; 2]) ->
         .route(&format!("{at}/overlay"), get(matches::show))
         .route(&format!("{at}/overlay/{after}"), get(matches::show))
         .route(&format!("{at}/demos"), get(matches::demos))
-        .route(&format!("{at}/demos/{after}"), get(matches::demo))
+        .route(&format!("{at}/demos/{after}"), get(matches::demo).layer(limit!(app, Open)))
         .route(&format!("{at}/watch/{after}"), get(matches::watch).layer(limit!(app, Open)))
         .route(&format!("{at}/room"), post(matches::room_opened).layer(limit!(app, Open)).get(matches::room))
         .route(&format!("{at}/timeline"), get(matches::timeline))
@@ -76,7 +76,7 @@ fn of_room(router: Routes, app: &Shared) -> Routes {
         .route("/r/{id}/circle", post(rooms::circle))
         .route("/r/{id}/light", post(rooms::light))
         .route("/r/{id}/note", post(rooms::note))
-        .route("/r/{id}/leagues", post(rooms::leagues))
+        .route("/r/{id}/leagues", post(rooms::leagues).layer(limit!(app, Leagues)))
         .route("/r/{id}/names", post(rooms::names))
         .route("/r/{id}/score", post(rooms::score))
         .route("/r/{id}/control", post(rooms::control))
@@ -124,7 +124,7 @@ pub(super) fn routes(app: &Shared) -> (Routes, Routes) {
     // A body is at most `MAX_REQUEST`, enough for a form or JSON; an upload's part may be bigger.
     let little = RequestBodyLimitLayer::new(MAX_REQUEST as usize);
     let big = (DefaultBodyLimit::max(upload::MAX_PART), RequestBodyLimitLayer::new(upload::MAX_PART));
-    let part = Router::new().route("/upload/{id}", put(upload::part).layer(big).layer(limit!(app, Upload)));
+    let part = Router::new().route("/upload/{id}", put(super::part::part).layer(big).layer(limit!(app, Upload)));
     // A camera's path lists every step of it, so it may be up to `MAX_PATH`.
     let long = (DefaultBodyLimit::max(MAX_PATH), RequestBodyLimitLayer::new(MAX_PATH));
     let part = part
@@ -153,7 +153,7 @@ pub(super) fn routes(app: &Shared) -> (Routes, Routes) {
         .route("/voice/known", get(voice::known).post(voice::told))
         .route("/cameras", get(cameras::all))
         .route("/start", any(started).layer(limit!(app, Open)))
-        .route("/fault", post(fault));
+        .route("/fault", post(fault).layer(limit!(app, Fault)));
     // Ids are one or two segments: routes cover both, `MatchAt` reads the id.
     let all = of_match(of_room(all, app).route("/w/{a}", get(matches::show)), app, "/w/{a}", ["{b}", "{c}"]);
     (of_match(all, app, "/w/{a}/{b}", ["{c}", "{d}"]).layer(little).merge(part), acting.layer(little))

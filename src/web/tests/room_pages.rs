@@ -264,3 +264,25 @@ fn cameras_are_placed_by_streamers_and_a_rooms_admin_puts_its_relay_at_one() {
     assert!(post(&app, &format!("{page}camera"), &owner, "{}").starts_with("HTTP/1.1 204"));
     assert_eq!(heard(&room).as_deref(), Some(r#"{"type":"camera"}"#));
 }
+
+#[test]
+fn the_leagues_are_asked_only_about_the_rooms_match_and_a_room_only_so_often() {
+    let (mut app, _dir) = demo_app();
+    let asked = Arc::new(std::sync::Mutex::new(0));
+    let counted = asked.clone();
+    app.leagues = crate::leagues::Leagues::new(vec![crate::leagues::Site::asking(Box::new(move |_| {
+        *counted.lock().unwrap() += 1;
+        Ok(serde_json::from_str(r#"{"league":"ETF2L","players":[]}"#)?)
+    }))]);
+    app.throttle = throttle::Throttle::new(1);
+    let (page, owner) = open_room(&app);
+    // Nobody plays in this demo: whoever a page names is not asked about.
+    let anyone = r#"{"players":[{"steamid":"[U:1:5]","team":"red"}]}"#;
+    let said = post(&app, &format!("{page}leagues"), &owner, anyone);
+    assert!(said.starts_with("HTTP/1.1 200") && said.ends_with(r#"{"leagues":[]}"#), "{said}");
+    assert_eq!(*asked.lock().unwrap(), 0);
+    assert!(post(&app, &format!("{page}leagues"), "", anyone).starts_with("HTTP/1.1 403"), "admins only");
+    let taken = (0..10).take_while(|_| post(&app, &format!("{page}leagues"), &owner, anyone).starts_with("HTTP/1.1 200")).count();
+    assert_eq!(taken, 5, "6 a minute for a room, from any address");
+    assert!(post(&app, &format!("{page}leagues"), &owner, anyone).ends_with("Slow down"));
+}

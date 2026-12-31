@@ -30,7 +30,8 @@ viewers now, at most and in all, seconds watched, seconds since the latest snaps
 
 ## demos.tf demos
 
-Fetched to disk (many at a time) and decoded (one at a time: it holds the file in memory) to
+Fetched to disk (many at a time; only from demos.tf's own hosts over https, a redirect to
+anywhere else is not followed, and a download takes 30 minutes at most) and decoded (one at a time: it holds the file in memory) to
 stvtf output packed with zstd; the page says how far that is (`downloading 40%`, `decoding`). With
 `--sessions` the output is kept there as `demo-<id>.zst` (one kept gzipped before, `demo-<id>.gz`,
 still plays; and the file as `demo-<id>.dem`, where relays play it), so the next to open the
@@ -52,7 +53,9 @@ unpacked to no more than that, whatever it says of itself) from whoever is signe
 signs in, from anyone) and plays it as a match of its own at `/w/demo/<id>/` (a player's own at
 `/w/pov/<id>/`), where a room is opened on it like on any other. A `SourceTV` demo, or a player's own: that one has only what
 that player's game was sent, so players out of their sight stand where they were last seen, and
-TF2 in its room watches as that player. The same file sent again, by anyone, is the one kept.
+TF2 in its room watches as that player. The same file sent again, by anyone, is the one kept:
+its id is from its SHA-256, which is kept with it, so another file made to get the same id does
+not pass for it (the demo then gets its next id).
 
 Kept as a demos.tf demo is (30 days since last played, within the same budget), and one of one
 person: another takes its place.
@@ -62,7 +65,9 @@ It is sent in parts of 32 MB at most (Cloudflare takes no more in a request): `P
 `{"size"}` gives `{"id", "part"}`; `PUT /upload/<id>?at=<bytes so far>` adds a part (`409` with
 the bytes there are, when that is not where it goes on: a part whose answer was lost is not
 added twice); `POST /upload/<id>` `{"name"}` gives `{"page"}`. One not finished within the hour
-is dropped.
+is dropped. A part is checked before its body is read and written as it comes, one part of an
+upload at a time (another waits its turn) and of 8 uploads at most; one that stalls for 15 s or
+does not all come is taken off again.
 
 ## Matches with comms
 

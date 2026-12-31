@@ -11,7 +11,7 @@ mod store;
 mod voice;
 
 pub(crate) use self::address::is_public;
-pub(crate) use self::ids::{Own, demo_id, id_demo, is_id, is_own_demo, logged, own_demo, random_id, split_id};
+pub(crate) use self::ids::{Own, demo_id, id_demo, is_id, is_own_demo, logged, own_numbered, random_id, split_id};
 pub(crate) use self::pool::MAKES_ROOM;
 pub use self::pool::Sessions;
 pub(crate) use self::session::{Session, Viewer};
