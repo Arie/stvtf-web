@@ -1,7 +1,52 @@
-# The linters script/test runs besides cargo's and npm's: `mise install` fetches these versions,
-# and CI installs them from here too.
+# `mise run setup` once per clone, then `mise run test`. script/test stays the place that knows
+# the checks: the tasks below only name it. CI pins mise in .github/actions/setup-mise.
+min_version = "2026.12.5"
+
+[settings]
+# Versions and checksums go in mise.lock, so every machine and CI install the same files.
+# `mise lock` rewrites it after a change here.
+lockfile = true
+# Pinned: left alone, mise locks whichever platforms the lockfile already holds.
+lockfile_platforms = ["linux-arm64", "linux-x64", "macos-arm64", "macos-x64"]
+
+# Rust is not here: rustup installs it from rust-toolchain.toml, the latest stable everywhere
+# (and nightly for rustfmt), which is a choice. cargo-auditable is installed in the Dockerfile,
+# its only user.
 [tools]
+# script/test's actionlint check. It runs shellcheck over each `run:` script when it is on PATH.
 actionlint = "1.7.12"
-hadolint = "2.16.1"
+# script/test's shellcheck check, over bin/ and the hook.
 shellcheck = "0.12.0"
+# script/test's zizmor check: a security audit of the workflows.
 zizmor = "1.33.1"
+# script/test's hadolint check, over the Dockerfile. Config: .hadolint.yaml.
+hadolint = "2.16.1"
+# script/test's cargo-deny check. Config: deny.toml. No build for Intel Macs.
+cargo-deny = { version = "0.22.3", os = ["linux", "macos/arm64"] }
+# script/test's cargo-machete check: dependencies no code uses.
+"aqua:bnjbvr/cargo-machete" = "0.10.1"
+# script/test's image-scan check: known vulnerabilities in the Docker image.
+trivy = "0.77.0"
+# The page's dev tools (ESLint, Prettier, tsc), the page tests and script/test itself.
+node = "22.24.0"
+# Runs the git hooks (hk.pkl). The version is also in hk.pkl's two package lines.
+# No build for Intel Macs.
+hk = { version = "2.18.0", os = ["linux", "macos/arm64"] }
+# The secret scan in the hooks. Config: .betterleaks.toml.
+betterleaks = "2.0.3"
+
+[tasks.setup]
+description = "Install the tools and the page's dev tools"
+run = ["mise install", "npm ci --ignore-scripts"]
+
+[tasks.test]
+description = "Run every check CI runs (script/test; options after --, such as -- --help)"
+run = "script/test"
+
+[tasks.check]
+description = "Run the quick checks, as the pre-commit hook does"
+run = "script/test --parallel --skip cargo-test,browser,cargo-deny"
+
+[tasks.lock-check]
+description = "Check that mise.lock matches mise.toml"
+run = "mise lock --check"
