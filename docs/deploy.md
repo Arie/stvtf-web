@@ -107,6 +107,15 @@ them on) is kept on Europe too, in `/data/sessions/voice-who.json`: the other re
 with `STVTF_VOICE_HOME` (in their `config/deploy.<region>.yml`), tell it what is said on their
 pages and ask it every half minute what changed, with the bot's key.
 
+Someone who has the bot forget them (`/stv unlink`) is erased on Europe (`POST /voice/forget`,
+answered `409` by a region that is not the list's home): the link is dropped, and in the list
+their id stays alone, with no name and no SteamID, marked `"by": "erased"`. The mark is what
+makes it hold: the other regions take it over as any change, over what they have of them; what a
+region said before it had the mark is not taken (regions say which version of the list they
+had); and a link of theirs at a serveme.tf site is not taken in again. Said to be someone on a
+page afterwards, they are known again. A region on an older version keeps them as nobody, with
+their id, so deploy the regions before Europe, and the bot last.
+
 The cameras casters place on maps ([rooms](rooms.md#cameras)) are kept there the same way, in
 `/data/sessions/cameras.json`.
 

@@ -9,6 +9,9 @@
 //! - `GET /voice/known?since=<version>`: what changed since, and the `version` of that.
 //! - `POST /voice/known`: `id` is `steamid` (or with none, nobody), by the `name` they talk under.
 //!
+//! Someone erased (`who/erase.rs`) stays in the list as their id alone, marked so, for the
+//! others to take over like any change.
+//!
 //! The sites stv.tf belongs to (`STVTF_LINK_SITES`, else its `--home`) have Discord users who
 //! linked their Steam account there. Someone in a channel whom nothing is known of is asked
 //! about, one site after the other (`GET <site>/discord_links/<id>`, with a token for that one
@@ -31,6 +34,8 @@ use super::ids::{is_snowflake, is_voice_id, parse_steamid};
 use crate::replicated::{self, Home, Replicated};
 use crate::report::fault;
 use crate::sync::lock;
+
+mod erase;
 
 const FILE: &str = "voice-who.json";
 /// How long what the sites said of someone stands before they are asked again: for a link, and
@@ -63,6 +68,8 @@ pub(crate) struct Known {
 }
 
 pub(crate) const CASTER: &str = "caster";
+/// In `by`: nobody said this, they had themselves erased (`erase`).
+const ERASED: &str = "erased";
 
 /// How sure what is known of someone is, the least first.
 #[derive(Copy, Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -89,6 +96,10 @@ impl Certainty {
 impl Known {
     fn certainty(&self) -> Certainty {
         Certainty::of(&self.src, &self.by)
+    }
+
+    fn erased(&self) -> bool {
+        self.by == ERASED
     }
 }
 
@@ -227,7 +238,7 @@ impl WhoIsWho {
     /// Whom `who` is known as from before, and how sure that is.
     pub(crate) fn recall(&self, who: &str) -> Option<Recalled> {
         let kept = self.0.kept.lock();
-        let known = kept.known.get(who)?;
+        let known = kept.known.get(who).filter(|k| !k.erased())?;
         Some(match &known.steamid {
             Some(steamid) => Recalled::Player { steamid: steamid.clone(), sure: known.certainty() >= Certainty::Site },
             None => Recalled::Nobody,
@@ -284,7 +295,7 @@ impl WhoIsWho {
     /// Someone is in a channel: the sites are asked who they are, if they are a Discord user
     /// and were not asked about lately. What the sites say is known a little later.
     pub(crate) fn look_up(&self, who: &str) {
-        if self.0.sites.is_empty() || !is_snowflake(who) {
+        if self.0.sites.is_empty() || !is_snowflake(who) || self.is_erased(who) {
             return;
         }
         {
@@ -344,6 +355,10 @@ impl WhoIsWho {
     fn take_site_answer(&self, who: &str, link: Option<(&str, &str)>) -> bool {
         let mut kept = self.0.kept.lock();
         let before = kept.known.get(who);
+        // Erased: their link at a site is not taken in again.
+        if before.is_some_and(Known::erased) {
+            return false;
+        }
         let changed = match link {
             Some((src, steamid)) => {
                 let stands =
@@ -365,9 +380,13 @@ impl WhoIsWho {
         changed
     }
 
-    /// What another stv.tf says was said there, or taken in from its site (`src`).
-    pub(crate) fn take_from_region(&self, who: &str, steamid: Option<&str>, name: &str, src: &str, by: &str) {
+    /// What another stv.tf says was said there, or taken in from its site (`src`), when it had
+    /// this list up to version `had`. Not of someone erased since, nor a site's link of them.
+    pub(crate) fn take_from_region(&self, who: &str, steamid: Option<&str>, name: &str, src: &str, by: &str, had: u64) {
         let mut kept = self.0.kept.lock();
+        if kept.known.get(who).is_some_and(|k| k.erased() && (k.v > had || !src.is_empty())) {
+            return;
+        }
         if kept.yields(who, Certainty::of(src, by)) && self.put(&mut kept, who, steamid, name, src, by) {
             self.save(&kept);
         }
@@ -392,9 +411,11 @@ impl WhoIsWho {
             let kept = self.0.kept.lock();
             kept.untold.iter().filter_map(|id| Some((id.clone(), kept.known.get(id)?.clone()))).collect()
         };
+        let had = self.0.kept.lock().had;
         for (id, known) in untold {
-            let body =
-                serde_json::json!({ "id": id, "steamid": known.steamid, "name": known.name, "src": known.src, "by": known.by }).to_string();
+            let said =
+                serde_json::json!({ "id": id, "steamid": known.steamid, "name": known.name, "src": known.src, "by": known.by, "had": had });
+            let body = said.to_string();
             ask("POST", "/voice/known", Some(&body))?;
             let mut kept = self.0.kept.lock();
             // Said anew meanwhile: told the next time.
@@ -409,7 +430,10 @@ impl WhoIsWho {
             return Ok(());
         }
         for k in theirs.known.into_iter().filter(|k| is_voice_id(&k.id)) {
-            // What is said here and not told yet stands.
+            // What is said here and not told yet stands, unless they were erased.
+            if k.by == ERASED {
+                kept.untold.remove(&k.id);
+            }
             if !kept.untold.contains(&k.id) {
                 let v = kept.version;
                 kept.known.insert(k.id, Known { steamid: k.steamid, name: k.name, src: k.src, by: k.by, v });
@@ -438,6 +462,9 @@ pub(crate) struct RegionEntry {
     pub(crate) src: String,
     #[serde(default)]
     pub(crate) by: String,
+    /// The version of this list the stv.tf that says it had.
+    #[serde(default)]
+    pub(crate) had: u64,
 }
 
 #[cfg(test)]
@@ -484,11 +511,11 @@ mod tests {
         let who = WhoIsWho::asking(Some(&dir), Some(home), Vec::new());
         assert_eq!(who.get("77").as_deref(), Some("[U:1:5]"));
         who.sync().unwrap();
-        assert_eq!(*lock(&told), [r#"{"by":"","id":"77","name":"","src":"","steamid":"[U:1:5]"}"#]);
+        assert_eq!(*lock(&told), [r#"{"by":"","had":0,"id":"77","name":"","src":"","steamid":"[U:1:5]"}"#]);
     }
 
     /// A list whose home is the list `home`, asked as its routes would be.
-    fn away(home: &WhoIsWho, down: &Arc<Mutex<bool>>) -> WhoIsWho {
+    pub(super) fn away(home: &WhoIsWho, down: &Arc<Mutex<bool>>) -> WhoIsWho {
         let (home, down) = (home.clone(), down.clone());
         WhoIsWho::asking(
             None,
@@ -496,7 +523,7 @@ mod tests {
                 anyhow::ensure!(!*lock(&down), "down");
                 if method == "POST" {
                     let said: RegionEntry = serde_json::from_str(body.unwrap())?;
-                    home.take_from_region(&said.id, said.steamid.as_deref(), &said.name, &said.src, &said.by);
+                    home.take_from_region(&said.id, said.steamid.as_deref(), &said.name, &said.src, &said.by, said.had);
                     return Ok(String::new());
                 }
                 let (version, known) = home.since(path.rsplit('=').next().unwrap().parse()?);
