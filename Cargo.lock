@@ -2928,6 +2928,7 @@ dependencies = [
  "clap",
  "crc32fast",
  "ctrlc",
+ "getrandom 0.4.4",
  "md5",
  "rustix",
  "serde",
