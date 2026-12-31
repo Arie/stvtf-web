@@ -30,7 +30,8 @@ viewers now, at most and in all, seconds watched, seconds since the latest snaps
 
 ## demos.tf demos
 
-Fetched to disk (many at a time) and decoded (one at a time: it holds the file in memory) to
+Fetched to disk (many at a time; only from demos.tf's own hosts over https, a redirect to
+anywhere else is not followed, and a download takes 30 minutes at most) and decoded (one at a time: it holds the file in memory) to
 stvtf output packed with zstd; the page says how far that is (`downloading 40%`, `decoding`). With
 `--sessions` the output is kept there as `demo-<id>.zst` (one kept gzipped before, `demo-<id>.gz`,
 still plays; and the file as `demo-<id>.dem`, where relays play it), so the next to open the
