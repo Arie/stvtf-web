@@ -7,6 +7,12 @@ servers:
       add-host: host.docker.internal:host-gateway
       # Caps the damage of a runaway map build, so it cannot take serveme.tf down with it.
       memory: 1g
+      # As the relay below: no capabilities, no new privileges, and only its volumes to write to.
+      cap-drop: ALL
+      security-opt: no-new-privileges
+      read-only: true
+      # Above the 512 blocking threads the server may run, with those of its matches.
+      pids-limit: 2048
 
 proxy:
   hosts:
