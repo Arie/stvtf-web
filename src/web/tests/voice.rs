@@ -346,7 +346,7 @@ fn the_bot_has_someone_unlinked_and_erased_from_who_is_who() {
     assert!(ask("k", "POST", "/voice/known", r#"{"id":"78","by":"erased"}"#).starts_with("HTTP/1.1 400"));
     assert!(ask("k", "POST", "/voice/forget", r#"{"id":"77"}"#).starts_with("HTTP/1.1 204"), "again: the same");
     let mut keyless = voice_app();
-    keyless.0.voice.key = None;
+    keyless.0.voice.keys = crate::voice::keys::VoiceKeys { bot: None, peer: None, shared: None };
     let send = "POST /voice/forget HTTP/1.1\r\nAuthorization: Bearer k\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"id\":\"77\"}";
     assert!(request_to(&keyless.0, send.as_bytes()).1.starts_with("HTTP/1.1 404"), "off without a key");
 }

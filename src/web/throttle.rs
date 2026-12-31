@@ -70,7 +70,8 @@ impl Throttle {
         let of = |share, times| Some(RateLimiter::keyed(quota(share, times)?));
         let once = people.min(1);
         Throttle((|| {
-            let by_address = [of(OPEN, people)?, of(UPLOAD, people)?, of(ROOM, people)?, of(LEAGUES, people)?, of(FAULT, once)?, of(MUMBLE, once)?];
+            let by_address =
+                [of(OPEN, people)?, of(UPLOAD, people)?, of(ROOM, people)?, of(LEAGUES, people)?, of(FAULT, once)?, of(MUMBLE, once)?];
             Some(Limiters { by_address, leagues_by_room: RateLimiter::keyed(quota(ROOM_LEAGUES, once)?) })
         })())
     }
