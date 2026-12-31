@@ -54,22 +54,20 @@ was=$(field '{{.Config.Image}}')
 [[ $(environment "$old" | wc -l) == "$(field '{{len .Config.Env}}')" ]] || cannot_copy "a value in its environment spans lines"
 environment "$old" | grep -v '=' >/dev/null && cannot_copy "its environment has a name without a value"
 
-# Its environment, naming the new version where it named the old. In a file, as Kamal passes it:
-# it holds secrets.
-env=$(mktemp)
+# Its environment, with the new version where a value was the old one. Kept in memory and passed
+# as Kamal passes it, in a file, here one that is never on disk: it holds secrets.
 took_over=false
 tidy() {
   local code=$?
-  rm -f "$env"
   $took_over || [[ $code == 0 ]] || docker rm -f "$new" >/dev/null 2>&1
   exit "$code"
 }
 trap tidy EXIT
-while IFS= read -r line; do
-  echo "${line//"${was##*:}"/"${image##*:}"}"
-done < <(own environment "$old") >"$env"
+env=$(while IFS= read -r line; do
+  if [[ ${line#*=} == "${was##*:}" ]]; then echo "${line%%=*}=${image##*:}"; else echo "$line"; fi
+done < <(own environment "$old"))
 
-args=(--name "$new" --env-file "$env")
+args=(--name "$new")
 args+=(--restart "$(field '{{.HostConfig.RestartPolicy.Name}}')")
 args+=(--network "$(field '{{.HostConfig.NetworkMode}}')")
 args+=(--log-driver "$(field '{{.HostConfig.LogConfig.Type}}')")
@@ -111,14 +109,14 @@ while IFS= read -r line; do
   [[ -n $line ]] && cmd+=("$line")
 done < <(lines .Config.Cmd)
 
-docker create "${args[@]}" "$image" "${cmd[@]}" >/dev/null
+docker create --env-file <(printf '%s\n' "$env") "${args[@]}" "$image" "${cmd[@]}" >/dev/null
 if [[ $(settings "$old") != "$(settings "$new")" ]]; then
   diff <(settings "$old" | tr ',' '\n') <(settings "$new" | tr ',' '\n') >&2 || true
   cannot_copy "the new container's settings differ"
 fi
 # Names only: the values are secrets.
-if [[ $(sort "$env") != "$(own environment "$new" | sort)" ]]; then
-  diff <(sort "$env" | cut -d= -f1) <(own environment "$new" | sort | cut -d= -f1) >&2 || true
+if [[ $(sort <<<"$env") != "$(own environment "$new" | sort)" ]]; then
+  diff <(sort <<<"$env" | cut -d= -f1) <(own environment "$new" | sort | cut -d= -f1) >&2 || true
   cannot_copy "the new container's environment differs"
 fi
 if [[ ${3:-} == --check ]]; then
