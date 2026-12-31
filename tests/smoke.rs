@@ -110,6 +110,16 @@ fn the_command_line_is_checked_before_serving() {
     let help = run(&["--help"]);
     assert!(help.status.success() && String::from_utf8_lossy(&help.stdout).contains("--replay"));
     assert!(!run(&["--no-such-option"]).status.success());
+    // On the internet without a key: it says why and serves nothing.
+    let keyless = Command::new(env!("CARGO_BIN_EXE_stvtf-web"))
+        .args(["--public", "--no-warm", "--listen", "127.0.0.1:0"])
+        .env_remove("STVTF_TOKEN_KEY")
+        .env_remove("STVTF_ADMIN_KEY")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&keyless.stderr);
+    assert!(!keyless.status.success() && said.contains("cannot start --public without a key"), "{said}");
 }
 
 /// What a deploy does: the old process is told to stop, and the new one takes over its matches.

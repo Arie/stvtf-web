@@ -61,7 +61,8 @@ TF2 only plays demos recorded on its current version; a room says so when it can
 
 - Open TCP 8080 (the page) and UDP 27100–27109 (the rooms in TF2) in the firewall. Each room
   takes one UDP port while it is open, so the range is how many rooms TF2 can be in at once.
-- Leave out `--public`: it refuses private and internal addresses, LAN servers among them.
+- Leave out `--public`: it refuses private and internal addresses, LAN servers among them, and
+  does not start without a key.
 - `--relay-host` should be an IP address: the *Open in TF2* link needs one.
 - Map backgrounds come from the internet (demos.tf's overviews, map files from serveme.tf's
   public fastdl, cached in `cache/`). Without internet, see [At a LAN](#at-a-lan).

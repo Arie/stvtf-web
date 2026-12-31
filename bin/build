@@ -4,4 +4,9 @@
 # settings are the same for every destination, so eu stands in for them all.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Kamal reads every secret, also to build: without the key it fails less clearly.
+if [[ ! $(cat ~/.config/stvtf/token.key 2>/dev/null) =~ ^[0-9a-fA-F]{64}$ ]]; then
+  echo "No token key: ~/.config/stvtf/token.key is missing, empty or not 64 hex digits (.kamal/secrets-common)." >&2
+  exit 1
+fi
 exec kamal build push -d eu "$@"

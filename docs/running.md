@@ -40,7 +40,9 @@ Given `HOST:TVPORT`, it watches only that match, at `/`. `--replay` plays a save
   `--linger 1440` for a day. `--sessions` keeps the links across restarts.
 - `--max-matches` caps matches at once; when full, the one unwatched longest (3 minutes at least)
   makes room.
-- `--public` refuses private and internal addresses.
+- `--public` is for a server on the internet: it refuses private and internal addresses, and does
+  not start without `STVTF_TOKEN_KEY` ([a site](site.md) signs people in) or an
+  [organiser key](#organiser-key), as anyone could start matches, upload and list the recordings.
 
 ## Limits per person
 

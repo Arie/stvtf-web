@@ -165,10 +165,15 @@ pub(super) fn leagues(options: &Options, keys: Option<&Arc<super::web::token::Ke
     super::leagues::Leagues::new(options.link_sites.iter().map(|s| super::leagues::site(s, keys.clone())).collect())
 }
 
-/// The organiser's key (`--admin-key`): only where no site signs people in (`site_keyed`).
+/// The organiser's key (`--admin-key`): only where no site signs people in (`site_keyed`). On
+/// the internet (`--public`) there is one key or the other: with neither, anyone who opens the
+/// page starts matches, uploads and lists the recordings.
 pub(super) fn admin_key(options: &Options, site_keyed: bool) -> Result<Option<String>> {
     if site_keyed && options.admin_key.is_some() {
         anyhow::bail!("cannot use STVTF_ADMIN_KEY with STVTF_TOKEN_KEY: the site signs people in");
+    }
+    if options.public && !site_keyed && options.admin_key.is_none() {
+        anyhow::bail!("cannot start --public without a key: set STVTF_TOKEN_KEY (shared with the site) or STVTF_ADMIN_KEY");
     }
     Ok(options.admin_key.clone())
 }
