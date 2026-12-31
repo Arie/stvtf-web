@@ -17,6 +17,7 @@ mod limits;
 mod matches;
 mod mine;
 mod pages;
+mod part;
 mod rooms;
 mod routes;
 mod start;

@@ -150,3 +150,85 @@ fn beginning_another_upload_drops_the_one_under_way() {
     assert_eq!(parts(), 2);
     assert_ne!(first["id"], second["id"]);
 }
+
+/// Begins an upload of `size` bytes: its id.
+fn begin(app: &TestApp, size: usize) -> String {
+    let begun = post(app, "/upload", "", &format!(r#"{{"size":{size}}}"#));
+    begun.split(r#""id":""#).nth(1).unwrap().split('"').next().unwrap().to_string()
+}
+
+/// A part of `all` bytes for upload `id` at `at`, of which only `sent` are sent so far: the
+/// connection it is on.
+fn part_begun(served: &Served, id: &str, at: usize, all: usize, sent: &[u8]) -> TcpStream {
+    let mut client = TcpStream::connect(served.at).unwrap();
+    client.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    client
+        .write_all(format!("PUT /upload/{id}?at={at} HTTP/1.1\r\nConnection: close\r\nContent-Length: {all}\r\n\r\n").as_bytes())
+        .unwrap();
+    client.write_all(sent).unwrap();
+    client
+}
+
+/// Waits until the upload's file is `len` long.
+fn grown_to(dir: &TempDir, id: &str, len: u64) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while std::fs::metadata(dir.join(format!("demo-up-{id}.part"))).unwrap().len() != len {
+        assert!(Instant::now() < deadline, "never {len} long");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_part_is_written_as_it_comes_and_one_sent_meanwhile_waits_its_turn() {
+    let (app, dir) = upload_app();
+    let id = begin(&app, 4000);
+    let served = Served::start(app.shared());
+    let mut first = part_begun(&served, &id, 0, 2000, &[1; 1500]);
+    grown_to(&dir, &id, 1500);
+    // The same part again while the first is on its way in: answered once that is whole.
+    let (again, its) = (app.shared(), id.clone());
+    let second = std::thread::spawn(move || {
+        let served = Served::start(again);
+        let mut client = part_begun(&served, &its, 0, 2000, &[2; 2000]);
+        let mut answer = String::new();
+        let _ = client.read_to_string(&mut answer);
+        answer
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!second.is_finished(), "it waits");
+    first.write_all(&[1; 500]).unwrap();
+    let mut answer = String::new();
+    let _ = first.read_to_string(&mut answer);
+    assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("2000"), "{answer}");
+    let answer = second.join().unwrap();
+    assert!(answer.starts_with("HTTP/1.1 409") && answer.ends_with("2000"), "{answer}");
+    assert_eq!(std::fs::read(dir.join(format!("demo-up-{id}.part"))).unwrap(), [1; 2000], "only the first was written");
+}
+
+#[test]
+fn a_part_that_does_not_all_come_is_taken_off_again() {
+    let (app, dir) = upload_app();
+    let id = begin(&app, 4000);
+    let served = Served::start(app.shared());
+    // Its connection is lost.
+    drop(part_begun(&served, &id, 0, 2000, &[1; 1500]));
+    assert!(put(&app, &format!("/upload/{id}?at=0"), &[2; 2000]).ends_with("2000"), "sent again from where it began");
+    // It stalls: dropped, so the one sent again need not wait for it.
+    let stalled = part_begun(&served, &id, 2000, 2000, &[3; 100]);
+    grown_to(&dir, &id, 2100);
+    assert!(put(&app, &format!("/upload/{id}?at=2000"), &[4; 2000]).ends_with("4000"));
+    drop(stalled);
+    assert_eq!(std::fs::read(dir.join(format!("demo-up-{id}.part"))).unwrap(), [[2; 2000], [4; 2000]].concat());
+}
+
+#[test]
+fn a_part_that_makes_the_demo_too_big_is_refused_and_not_kept() {
+    let (app, dir) = upload_app();
+    let id = begin(&app, 4000);
+    let part = dir.join(format!("demo-up-{id}.part"));
+    // As long as a demo may be already: the file need not be that long on disk.
+    std::fs::File::options().write(true).open(&part).unwrap().set_len(upload::MAX_DEMO).unwrap();
+    let refused = put(&app, &format!("/upload/{id}?at={}", upload::MAX_DEMO), b"x");
+    assert!(refused.starts_with("HTTP/1.1 413") && refused.ends_with("Too big"), "{refused}");
+    assert_eq!(std::fs::metadata(&part).unwrap().len(), upload::MAX_DEMO);
+}

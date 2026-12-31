@@ -124,7 +124,7 @@ pub(super) fn routes(app: &Shared) -> (Routes, Routes) {
     // A body is at most `MAX_REQUEST`, enough for a form or JSON; an upload's part may be bigger.
     let little = RequestBodyLimitLayer::new(MAX_REQUEST as usize);
     let big = (DefaultBodyLimit::max(upload::MAX_PART), RequestBodyLimitLayer::new(upload::MAX_PART));
-    let part = Router::new().route("/upload/{id}", put(upload::part).layer(big).layer(limit!(app, Upload)));
+    let part = Router::new().route("/upload/{id}", put(super::part::part).layer(big).layer(limit!(app, Upload)));
     // A camera's path lists every step of it, so it may be up to `MAX_PATH`.
     let long = (DefaultBodyLimit::max(MAX_PATH), RequestBodyLimitLayer::new(MAX_PATH));
     let part = part

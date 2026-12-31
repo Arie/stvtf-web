@@ -5,8 +5,8 @@
 //!
 //! - `GET /upload`: to the front page, which has the form.
 //! - `POST /upload` `{"size"}`: begins one; `{"id", "part"}`, the most bytes a part may be.
-//! - `PUT /upload/<id>?at=<bytes so far>`: the next part; `409` with how many bytes there are
-//!   when that is not where it goes on.
+//! - `PUT /upload/<id>?at=<bytes so far>`: the next part (see [`super::part`]); `409` with how
+//!   many bytes there are when that is not where it goes on.
 //! - `POST /upload/<id>` `{"name"}`: all of it is there; `{"page"}`, where it plays:
 //!   `/w/demo/<its id>/`, or a player's own at `/w/pov/<its id>/`.
 //!
@@ -15,19 +15,18 @@
 //! as nobody: all of theirs are kept.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
 use axum::Json;
-use axum::body::Bytes;
-use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::http::request::Parts;
 use axum::response::{IntoResponse, Redirect, Response};
 
 use super::asked::{Visit, answer};
 use super::client::counted;
+use super::part::Turn;
 use super::{Answered, Early, Shared};
 use crate::matches::sessions::{self, DEMO_PREFIX, Store, demo_dem, demo_info};
 use crate::sync::lock;
@@ -40,7 +39,7 @@ const STV_CLIENT: &str = "SourceTV Demo";
 
 /// A demo on its way in, by its id: beside the others until it is whole (swept like a demo half
 /// fetched).
-fn part_name(id: &str) -> String {
+pub(super) fn part_name(id: &str) -> String {
     format!("{DEMO_PREFIX}up-{id}.part")
 }
 
@@ -51,7 +50,7 @@ pub(super) async fn form(State(app): State<Shared>) -> Redirect {
 
 /// The upload store and the uploader (none if unlimited); refused without a store, or when the
 /// visitor has to sign in first.
-fn uploading(v: &Visit) -> Result<(&Store, Option<String>), Early> {
+pub(super) fn uploading(v: &Visit) -> Result<(&Store, Option<String>), Early> {
     let Some(store) = &v.sessions()?.store else {
         return Err((StatusCode::NOT_FOUND, "No demos are kept here").into_response().into());
     };
@@ -62,7 +61,7 @@ fn uploading(v: &Visit) -> Result<(&Store, Option<String>), Early> {
 }
 
 /// An upload's id in a path: one of ours, or answered early that there is none.
-fn upload_id(id: &str) -> Result<&str, Early> {
+pub(super) fn upload_id(id: &str) -> Result<&str, Early> {
     if sessions::is_id(id) { Ok(id) } else { Err(StatusCode::NOT_FOUND.into_response().into()) }
 }
 
@@ -82,49 +81,16 @@ pub(super) async fn begun(v: Visit, Json(upload): Json<Begin>) -> Answered {
     .await
 }
 
-/// `?at=`: where a part goes on.
-#[derive(serde::Deserialize)]
-pub(super) struct At {
-    at: Option<String>,
-}
-
-/// A part's upload, known before its body is read: one who may not upload, or a part of no upload
-/// under way, is refused unread.
-pub(super) struct Part {
-    v: Visit,
-    id: String,
-}
-
-impl FromRequestParts<Shared> for Part {
-    type Rejection = Early;
-
-    async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, Early> {
-        let v = Visit::from_request_parts(parts, app).await.map_err(IntoResponse::into_response)?;
-        let Path(id) = Path::<String>::from_request_parts(parts, app).await.map_err(IntoResponse::into_response)?;
-        let (store, _) = uploading(&v)?;
-        let path = store.dir.join(part_name(upload_id(&id)?));
-        if !tokio::task::spawn_blocking(move || path.exists()).await.unwrap_or(false) {
-            return Err((StatusCode::NOT_FOUND, "No such upload").into_response().into());
-        }
-        Ok(Part { v, id })
-    }
-}
-
-/// `PUT /upload/<id>`.
-pub(super) async fn part(Part { v, id }: Part, Query(at): Query<At>, body: Bytes) -> Answered {
-    answer(move || {
-        let (store, _) = uploading(&v)?;
-        put_part(at.at.as_deref().and_then(|a| a.parse().ok()), &body, store, &id)
-    })
-    .await
-}
-
 /// `POST /upload/<id>`.
 pub(super) async fn finished(v: Visit, Path(id): Path<String>, said_of_it: Option<Json<Finish>>) -> Answered {
+    upload_id(&id)?;
+    // No part of it is on its way in meanwhile.
+    let turn = Turn::wait(&id).await;
     answer(move || {
+        let _turn = turn;
         let (store, by) = uploading(&v)?;
         let name = said_of_it.map_or_default(|Json(said)| said);
-        Ok(said(finish(&v, store, upload_id(&id)?, by.as_deref(), &name)))
+        Ok(said(finish(&v, store, &id, by.as_deref(), &name)))
     })
     .await
 }
@@ -156,22 +122,7 @@ pub(super) fn begin(upload: &Begin, store: &Store, by: Option<&str>) -> Result<s
     Ok(serde_json::json!({ "id": id, "part": MAX_PART }))
 }
 
-/// `PUT /upload/<id>?at=`: the body goes on the end of what is there, if `at` is where that is.
-fn put_part(at: Option<u64>, body: &[u8], store: &Store, id: &str) -> Answered {
-    let _one = lock(&ONE_AT_A_TIME);
-    let path = store.dir.join(part_name(id));
-    let Ok(had) = std::fs::metadata(&path).map(|m| m.len()) else { return Ok((StatusCode::NOT_FOUND, "No such upload").into_response()) };
-    if had + body.len() as u64 > MAX_DEMO {
-        return Ok((StatusCode::PAYLOAD_TOO_LARGE, "Too big").into_response());
-    }
-    if at != Some(had) {
-        return Ok((StatusCode::CONFLICT, had.to_string()).into_response());
-    }
-    std::fs::File::options().append(true).open(&path)?.write_all(body)?;
-    Ok((had + body.len() as u64).to_string().into_response())
-}
-
-/// Held while a part is added or an upload finished: what was checked still holds.
+/// Held while an upload is dropped or finished: what was checked of the others still holds.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 #[derive(Default, serde::Deserialize)]

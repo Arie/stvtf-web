@@ -62,7 +62,9 @@ It is sent in parts of 32 MB at most (Cloudflare takes no more in a request): `P
 `{"size"}` gives `{"id", "part"}`; `PUT /upload/<id>?at=<bytes so far>` adds a part (`409` with
 the bytes there are, when that is not where it goes on: a part whose answer was lost is not
 added twice); `POST /upload/<id>` `{"name"}` gives `{"page"}`. One not finished within the hour
-is dropped.
+is dropped. A part is checked before its body is read and written as it comes, one part of an
+upload at a time (another waits its turn) and of 8 uploads at most; one that stalls for 15 s or
+does not all come is taken off again.
 
 ## Matches with comms
 
