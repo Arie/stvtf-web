@@ -1,6 +1,6 @@
 //! Rate limits per client address (see [`super::client::client_of`]) on what costs the server:
 //! opening matches (each connects to a server) and downloading their demos, uploads, posts to
-//! rooms, and asking the leagues about a room's players. They are generous: at a LAN many people share one address, as many as
+//! rooms, asking the leagues about a room's players, and reports of page faults. They are generous: at a LAN many people share one address, as many as
 //! `--people-per-address` says. This machine has no limit.
 
 use std::net::IpAddr;
@@ -27,6 +27,8 @@ pub(super) enum Kind {
     Room,
     /// Asking the leagues about a room's players: each asks other sites.
     Leagues,
+    /// What a page reports went wrong in it.
+    Fault,
 }
 
 /// One person's share of each, a minute and at once: `--people-per-address` times this is an
@@ -38,13 +40,16 @@ const ROOM: (u32, u32) = (1200, 100);
 const LEAGUES: (u32, u32) = (4, 4);
 /// A room's own share of asking the leagues, whoever asks and however many they are.
 const ROOM_LEAGUES: (u32, u32) = (6, 6);
+/// An address's reports of page faults, however many people it is: under what is taken from all
+/// addresses together (`report`), so one cannot use that up.
+const FAULT: (u32, u32) = (10, 10);
 
 /// The limits, or none (`--people-per-address 0`, and in tests).
 #[derive(Default)]
 pub(crate) struct Throttle(Option<Limiters>);
 
 struct Limiters {
-    by_address: [DefaultKeyedRateLimiter<IpAddr>; 4],
+    by_address: [DefaultKeyedRateLimiter<IpAddr>; 5],
     leagues_by_room: DefaultKeyedRateLimiter<String>,
 }
 
@@ -57,10 +62,11 @@ fn quota((per_minute, burst): (u32, u32), times: u32) -> Option<Quota> {
 impl Throttle {
     /// Limits for `people` behind one address; none for 0.
     pub(crate) fn new(people: u32) -> Throttle {
-        let of = |share| Some(RateLimiter::keyed(quota(share, people)?));
+        let of = |share, times| Some(RateLimiter::keyed(quota(share, times)?));
+        let once = people.min(1);
         Throttle((|| {
-            let leagues_by_room = RateLimiter::keyed(quota(ROOM_LEAGUES, people.min(1))?);
-            Some(Limiters { by_address: [of(OPEN)?, of(UPLOAD)?, of(ROOM)?, of(LEAGUES)?], leagues_by_room })
+            let by_address = [of(OPEN, people)?, of(UPLOAD, people)?, of(ROOM, people)?, of(LEAGUES, people)?, of(FAULT, once)?];
+            Some(Limiters { by_address, leagues_by_room: RateLimiter::keyed(quota(ROOM_LEAGUES, once)?) })
         })())
     }
 

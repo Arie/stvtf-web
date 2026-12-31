@@ -69,6 +69,13 @@ fn a_lan_behind_one_address_gets_the_share_of_as_many_people() {
 }
 
 #[test]
+fn an_address_reports_fewer_page_faults_than_are_taken_of_all_however_many_people_it_is() {
+    let (app, _dir) = limited_app(16);
+    assert_eq!(taken(&app, "/fault", "203.0.113.9", 40), 10);
+    assert_eq!(post_from(&app, "/fault", "203.0.113.10"), "HTTP/1.1 204 No Content", "another's are still taken");
+}
+
+#[test]
 fn this_machine_has_no_limit() {
     let (mut app, _dir) = demo_app();
     app.throttle = Throttle::new(1);

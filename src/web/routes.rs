@@ -153,7 +153,7 @@ pub(super) fn routes(app: &Shared) -> (Routes, Routes) {
         .route("/voice/known", get(voice::known).post(voice::told))
         .route("/cameras", get(cameras::all))
         .route("/start", any(started).layer(limit!(app, Open)))
-        .route("/fault", post(fault));
+        .route("/fault", post(fault).layer(limit!(app, Fault)));
     // Ids are one or two segments: routes cover both, `MatchAt` reads the id.
     let all = of_match(of_room(all, app).route("/w/{a}", get(matches::show)), app, "/w/{a}", ["{b}", "{c}"]);
     (of_match(all, app, "/w/{a}/{b}", ["{c}", "{d}"]).layer(little).merge(part), acting.layer(little))
