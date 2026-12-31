@@ -36,8 +36,8 @@ hk = { version = "2.18.0", os = ["linux", "macos/arm64"] }
 betterleaks = "2.0.3"
 
 [tasks.setup]
-description = "Install the tools and the page's dev tools"
-run = ["mise install", "npm ci --ignore-scripts"]
+description = "Install the tools, the page's dev tools and the git hooks"
+run = ["mise install", "npm ci --ignore-scripts", "hk install --mise"]
 
 [tasks.test]
 description = "Run every check CI runs (script/test; options after --, such as -- --help)"

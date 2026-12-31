@@ -1,0 +1,21 @@
+# The secret scan of the git hooks (hk.pkl); `betterleaks git -c .betterleaks.toml .` scans the
+# history. A `true` from prefilter skips the whole file, a `true` from filter drops the finding.
+# Both add to the default config.
+prefilter = '''
+matchesAny(attributes["path"], [
+  // Made-up passwords and keys of the tests
+  `^src/(.*/)?tests(\.rs|/)`,
+  `^src/.*_tests\.rs$`,
+  `^tests?/`,
+])
+'''
+
+filter = '''
+matchesAny(finding.secret, [
+  // A token sealed with the test key, in the tests at the end of src/web/token.rs
+  `^ExMTExMTExMTExMT`,
+])
+'''
+
+[extend]
+useDefault = true
