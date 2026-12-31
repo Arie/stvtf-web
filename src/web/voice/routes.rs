@@ -28,7 +28,7 @@ pub(super) fn of(v: &Visit, at: &MatchAt) -> Result<Option<Arc<Session>>, Early>
 
 /// `POST <page>voice-mumble`.
 pub(in crate::web) async fn mumble(v: Visit, at: MatchAt, Json(ask): Json<Ask>) -> Answered {
-    answer(move || Ok(super::mumble::post_mumble(&v.app, of(&v, &at)?.as_deref(), ask, &v.who))).await
+    answer(move || Ok(super::mumble::post_mumble(&v.app, of(&v, &at)?.as_deref(), ask, &v.who, v.client))).await
 }
 
 /// `POST <page>voice-status`.

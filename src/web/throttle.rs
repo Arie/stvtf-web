@@ -1,5 +1,6 @@
 //! Rate limits per client address (see [`super::client::client_of`]) on what costs the server:
-//! opening matches (each connects to a server), uploads, and posts to rooms. They are generous: at
+//! opening matches (each connects to a server), uploads, posts to rooms, and asking the voice bot
+//! into a Mumble channel. They are generous: at
 //! a LAN many people share one address, as many as `--people-per-address` says. This machine has
 //! no limit.
 
@@ -25,6 +26,8 @@ pub(super) enum Kind {
     Upload,
     /// What is posted to a room: views, strokes, notes, the playbar.
     Room,
+    /// Asking the voice bot into a Mumble channel: each makes it connect to a server.
+    Mumble,
 }
 
 /// One person's share of each, a minute and at once: `--people-per-address` times this is an
@@ -33,23 +36,25 @@ const OPEN: (u32, u32) = (20, 10);
 const UPLOAD: (u32, u32) = (60, 30);
 /// A room's page posts a camera move as soon as the last is answered: many a second on a LAN.
 const ROOM: (u32, u32) = (1200, 100);
+/// An address's, however many people it is: few have a say in a match's voice.
+const MUMBLE: (u32, u32) = (6, 6);
 
 /// The limits, or none (`--people-per-address 0`, and in tests).
 #[derive(Default)]
-pub(crate) struct Throttle(Option<[DefaultKeyedRateLimiter<IpAddr>; 3]>);
+pub(crate) struct Throttle(Option<[DefaultKeyedRateLimiter<IpAddr>; 4]>);
 
 impl Throttle {
     /// Limits for `people` behind one address; none for 0.
     pub(crate) fn new(people: u32) -> Throttle {
-        let limiter = |(per_minute, burst): (u32, u32)| {
+        let limiter = |(per_minute, burst): (u32, u32), people: u32| {
             let scaled = |n: u32| NonZeroU32::new(n.saturating_mul(people));
             Some(RateLimiter::keyed(Quota::per_minute(scaled(per_minute)?).allow_burst(scaled(burst)?)))
         };
-        Throttle((|| Some([limiter(OPEN)?, limiter(UPLOAD)?, limiter(ROOM)?]))())
+        Throttle((|| Some([limiter(OPEN, people)?, limiter(UPLOAD, people)?, limiter(ROOM, people)?, limiter(MUMBLE, people.min(1))?]))())
     }
 
     /// Whether `client` may do one more of `kind`, else how long until it may.
-    fn take(&self, kind: Kind, client: IpAddr) -> Result<(), Duration> {
+    pub(super) fn take(&self, kind: Kind, client: IpAddr) -> Result<(), Duration> {
         let Some(limiters) = &self.0 else { return Ok(()) };
         if client.to_canonical().is_loopback() {
             return Ok(());

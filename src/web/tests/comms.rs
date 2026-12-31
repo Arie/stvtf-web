@@ -290,3 +290,48 @@ fn where_the_bot_is_in_a_channel_is_what_it_says_else_what_its_status_says() {
     assert!(status(&app, &id, "k", r#"{"kind":"discord","state":"in","status":"General · 2"}"#).starts_with("HTTP/1.1 204"));
     assert!(get(&app, &format!("{page}voice-comms"), "").contains(r#"{"discord":{"state":"in","status":"General · 2"}"#));
 }
+
+/// `POST /w/<id>/voice-mumble` asking for `channel`, from `from` as the proxy says: the answer.
+fn ask_mumble(app: &TestApp, id: &str, from: &str, channel: &str) -> String {
+    let body = format!(r#"{{"host":"mumble.example","channel":"{channel}"}}"#);
+    let send = format!(
+        "POST /w/{id}/voice-mumble HTTP/1.1\r\nX-Forwarded-For: {from}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    request_to(app, send.as_bytes()).1
+}
+
+/// Each asking makes the bot connect to a server someone named: a match has so many of them.
+#[test]
+fn the_bot_is_asked_into_mumble_channels_only_so_often_for_a_match() {
+    let (app, id) = voice_app();
+    for n in 0..8 {
+        assert!(ask_mumble(&app, &id, "", "A").starts_with("HTTP/1.1 204"), "{n}");
+    }
+    let refused = ask_mumble(&app, &id, "", "A");
+    assert!(refused.starts_with("HTTP/1.1 429") && refused.contains("Retry-After: ") && refused.ends_with("Slow down"), "{refused}");
+    assert!(bot(&app, "GET", "k", "").contains(r#""asked":8"#), "the ninth did not reach the bot");
+    // What makes no connection is not held back: an asking refused for what it says, the bot sent away.
+    assert!(post(&app, &format!("/w/{id}/voice-mumble"), "", r#"{"host":"10.0.0.1","channel":"A"}"#).starts_with("HTTP/1.1 400"));
+    assert!(post(&app, &format!("/w/{id}/voice-mumble"), "", r#"{"leave":true}"#).starts_with("HTTP/1.1 204"));
+    // Another match has its own.
+    let other = post_watch(&app, "connect+192.0.2.2%3A27020%3B+password+%22tv%22");
+    let other = other.lines().find_map(|l| l.strip_prefix("Location: ")).unwrap().trim_matches('/').trim_start_matches("w/").to_string();
+    assert!(ask_mumble(&app, &other, "", "A").starts_with("HTTP/1.1 204"));
+}
+
+/// And an address so many, whichever matches they are for.
+#[test]
+fn an_address_asks_the_bot_into_mumble_channels_only_so_often() {
+    let (mut app, id) = voice_app();
+    app.proxied = true;
+    app.throttle = throttle::Throttle::new(16);
+    let other = post_watch(&app, "connect+192.0.2.2%3A27020%3B+password+%22tv%22");
+    let other = other.lines().find_map(|l| l.strip_prefix("Location: ")).unwrap().trim_matches('/').trim_start_matches("w/").to_string();
+    for n in 0..6 {
+        assert!(ask_mumble(&app, [&id, &other][n % 2], "203.0.113.9", "A").starts_with("HTTP/1.1 204"), "{n}");
+    }
+    assert!(ask_mumble(&app, &id, "203.0.113.9", "A").starts_with("HTTP/1.1 429"), "however many people the address may be");
+    assert!(ask_mumble(&app, &other, "203.0.113.9", "A").starts_with("HTTP/1.1 429"));
+    assert!(ask_mumble(&app, &id, "203.0.113.10", "A").starts_with("HTTP/1.1 204"), "another address");
+}

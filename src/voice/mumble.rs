@@ -3,9 +3,12 @@
 //! what is wanted and says how it goes. Kept with the match, so a restart does not send the bot
 //! away.
 
+use std::num::NonZeroU32;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use governor::clock::{Clock, DefaultClock};
+use governor::{Quota, RateLimiter};
 use serde::{Deserialize, Serialize};
 
 use crate::sync::lock;
@@ -60,6 +63,26 @@ pub(crate) const SAID_FOR: Duration = Duration::from_secs(45);
 
 /// The most channels wanted for one match.
 pub(crate) const MAX_JOBS: usize = 4;
+
+/// How often the bot is asked into a channel for one match: 8 at once (each team's channel, and
+/// a typing mistake in each), then 4 a minute. Each asking makes the bot connect to a server
+/// someone named.
+pub(crate) struct Asks(governor::DefaultDirectRateLimiter);
+
+impl Default for Asks {
+    fn default() -> Self {
+        const PER_MINUTE: NonZeroU32 = NonZeroU32::new(4).unwrap();
+        const AT_ONCE: NonZeroU32 = NonZeroU32::new(8).unwrap();
+        Asks(RateLimiter::direct(Quota::per_minute(PER_MINUTE).allow_burst(AT_ONCE)))
+    }
+}
+
+impl Asks {
+    /// Whether the bot may be asked once more, else how long until it may.
+    pub(crate) fn take(&self) -> Result<(), Duration> {
+        self.0.check().map_err(|not| not.wait_time_from(DefaultClock::default().now()))
+    }
+}
 
 /// A match's channels as they were saved: a list, or as it was before, one or none.
 pub(crate) fn saved<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<MumbleJob>, D::Error> {

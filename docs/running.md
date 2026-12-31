@@ -53,6 +53,10 @@ How often an address may open matches, rooms and playbacks (20 a minute, 10 at o
 times `--people-per-address` (16; `0` turns the limits off). Over it, the answer is `429 Slow
 down`. This machine has no limit.
 
+Asking the voice bot into a Mumble channel makes it connect to the server named, so that is
+limited as well: 6 a minute for an address (however many people it is; none with
+`--people-per-address 0`), and for one match 8 at once, then 4 a minute.
+
 The address is whoever connected. Behind a proxy that is the proxy, so pass `--behind-proxy`
 (or set `STVTF_BEHIND_PROXY=1`): the address is then taken from the proxy's `X-Forwarded-For`.
 Only do so when nobody can reach the server except through the proxy.

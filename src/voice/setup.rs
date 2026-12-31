@@ -119,8 +119,9 @@ pub(crate) struct MatchComms {
     /// What a Discord channel's voice comes in with: given to whoever started the match, and to
     /// the site's streamers, to pass on with the bot's command.
     pub(crate) invite: OnceLock<String>,
-    /// The Mumble channels the voice bot is wanted in for it.
+    /// The Mumble channels the voice bot is wanted in for it, and how often it may be asked.
     pub(crate) mumble: Mutex<Vec<MumbleJob>>,
+    pub(crate) mumble_asks: super::mumble::Asks,
     /// How it goes in each Discord channel the voice bot is in for it, and when it last said.
     pub(crate) discord: Mutex<BTreeMap<String, DiscordGoing>>,
 }
