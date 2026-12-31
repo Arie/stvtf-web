@@ -4,4 +4,6 @@
 # settings are the same for every destination, so eu stands in for them all.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# The token that may push: hosts get one that only pulls (.kamal/secrets).
+export STVTF_PUSH=1
 exec kamal build push -d eu "$@"

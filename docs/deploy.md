@@ -9,8 +9,10 @@
 | `bin/deploy [REGION...]`         | deploys it, in parallel (default: all four)                                                             |
 | `bin/relays [--now] [REGION...]` | restarts the relays at the version `bin/build` pushed (boots them the first time); for a change to them |
 
-The registry is ghcr.io, with the classic token in `~/.config/stvtf/ghcr.token`, scope
-`write:packages` only, because Kamal leaves the login on every host.
+The registry is ghcr.io, with two classic tokens in `~/.config/stvtf/`: `ghcr.token` (scope
+`write:packages` only), which `bin/build` pushes with, and `ghcr-pull.token` (scope
+`read:packages` only), which the hosts pull with. Kamal leaves its login on every host, so
+they get the one that cannot push. Without `ghcr-pull.token` they get `ghcr.token`.
 
 Every Kamal command needs a region: `-d eu`, `-d na`, `-d au` or `-d sea`.
 
@@ -58,7 +60,7 @@ On the machine you deploy from:
   image is built from both;
 - Docker, and Kamal (`gem install kamal`, needs Ruby);
 - the key `~/.ssh/id_kamal`;
-- in `~/.config/stvtf/`: `ghcr.token` and `token.key`, and if used `voice.key`,
+- in `~/.config/stvtf/`: `ghcr.token`, `ghcr-pull.token` and `token.key`, and if used `voice.key`,
   `discord-client.id`, `discord-client.secret` and `sentry.dsn` (`.kamal/secrets-common` says
   what each is).
 
