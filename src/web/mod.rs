@@ -19,6 +19,7 @@ mod mine;
 mod pages;
 mod rooms;
 mod routes;
+mod secure;
 mod start;
 pub(crate) mod throttle;
 mod unpack;

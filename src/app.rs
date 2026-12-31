@@ -83,6 +83,12 @@ impl Drop for Stream {
 }
 
 impl App {
+    /// Whether browsers reach us over https: where a site is in front. With an organiser's key
+    /// there is none: a LAN's plain http.
+    pub(super) fn https(&self) -> bool {
+        self.keys.is_some() && self.admin_key.is_none()
+    }
+
     /// Whether a match being watched, or a room, is on `map`: only those maps are fetched and
     /// built on request.
     pub(super) fn on_map(&self, map: &str) -> bool {
